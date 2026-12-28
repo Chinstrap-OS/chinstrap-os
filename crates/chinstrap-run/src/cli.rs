@@ -39,9 +39,17 @@ pub struct AgentArgs {
     #[arg(long, default_value_t = 4096)]
     pub ram_mib: u32,
 
-    /// Podman network mode (defaults to isolated `none`).
-    #[arg(long, default_value = "none")]
-    pub network: String,
+    /// Hostname or IP the guest uses to reach the host MCP HTTP endpoint over `passt`.
+    #[arg(
+        long,
+        env = "CHINSTRAP_MCP_HOST",
+        default_value = "host.containers.internal"
+    )]
+    pub mcp_host: String,
+
+    /// Override the host-only `chinstrap-agentd` control socket path.
+    #[arg(long, env = "CHINSTRAP_CONTROL_SOCKET")]
+    pub control_socket: Option<PathBuf>,
 
     /// Print the generated command instead of executing it.
     #[arg(long)]

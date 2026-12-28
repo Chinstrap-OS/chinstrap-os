@@ -5,7 +5,6 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 use tracing::{debug, info};
 
@@ -29,14 +28,12 @@ impl DesktopBackend for NiriBackend {
         Ok(())
     }
 
-    async fn validate_config(&self, path: &Path, content: &str) -> Result<ValidationResult> {
-        let tmp_path = write_temp_config("niri", "kdl", content).await?;
+    async fn validate_config(&self, staged_path: &Path) -> Result<ValidationResult> {
         let output = Command::new("niri")
             .args(["validate", "-c"])
-            .arg(&tmp_path)
+            .arg(staged_path)
             .output()
             .await;
-        let _ = tokio::fs::remove_file(&tmp_path).await;
 
         match output {
             Ok(out) if out.status.success() => Ok(ValidationResult::ok()),
@@ -46,7 +43,7 @@ impl DesktopBackend for NiriBackend {
                 let detail = if !stderr.is_empty() { stderr } else { stdout };
                 Ok(ValidationResult::invalid(format!(
                     "niri validate failed for {}: {detail}",
-                    path.display()
+                    staged_path.display()
                 )))
             }
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(ValidationResult::invalid(
@@ -68,15 +65,4 @@ impl DesktopBackend for NiriBackend {
         );
         Ok(())
     }
-}
-
-async fn write_temp_config(prefix: &str, ext: &str, content: &str) -> Result<std::path::PathBuf> {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let filename = format!("chinstrap-validate-{prefix}-{}-{nanos}.{ext}", std::process::id());
-    let tmp_path = std::env::temp_dir().join(filename);
-    tokio::fs::write(&tmp_path, content).await?;
-    Ok(tmp_path)
 }
