@@ -6,6 +6,26 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+/// Sandbox classification sent to `chinstrap-agentd`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxKind {
+    Agent,
+    Gui,
+}
+
+/// Registration payload sent to `chinstrap-agentd`.
+#[derive(Debug, Clone)]
+pub struct RegisterSandboxParams<'a> {
+    pub instance_id: &'a str,
+    pub kind: SandboxKind,
+    pub app_id: Option<&'a str>,
+    pub workspace: Option<&'a Path>,
+    pub image: &'a str,
+    pub container_name: Option<&'a str>,
+    pub pid: Option<u32>,
+}
+
 /// Credentials and endpoint returned by `register_sandbox`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredSandbox {
@@ -18,11 +38,23 @@ pub struct RegisteredSandbox {
 enum ControlRequest<'a> {
     RegisterSandbox {
         instance_id: &'a str,
-        workspace: &'a Path,
+        kind: SandboxKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        app_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace: Option<&'a Path>,
         image: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        container_name: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
     },
     UnregisterSandbox {
         instance_id: &'a str,
+    },
+    SetSandboxBorder {
+        app_id: &'a str,
+        hex_color: &'a str,
     },
 }
 
@@ -35,6 +67,12 @@ enum ControlResponse {
     },
     Unregistered {
         removed: bool,
+    },
+    BorderSet {
+        #[allow(dead_code)]
+        app_id: String,
+        #[allow(dead_code)]
+        hex_color: String,
     },
     Error {
         message: String,
@@ -54,16 +92,18 @@ pub fn default_control_socket_path() -> PathBuf {
 /// Register a sandbox with `chinstrap-agentd` and obtain its MCP URL and bearer token.
 pub async fn register_sandbox(
     socket_path: &Path,
-    instance_id: &str,
-    workspace: &Path,
-    image: &str,
+    params: &RegisterSandboxParams<'_>,
 ) -> Result<RegisteredSandbox> {
     let resp = send_request(
         socket_path,
         &ControlRequest::RegisterSandbox {
-            instance_id,
-            workspace,
-            image,
+            instance_id: params.instance_id,
+            kind: params.kind,
+            app_id: params.app_id,
+            workspace: params.workspace,
+            image: params.image,
+            container_name: params.container_name,
+            pid: params.pid,
         },
     )
     .await?;
@@ -96,6 +136,21 @@ pub async fn unregister_sandbox(socket_path: &Path, instance_id: &str) -> Result
     }
 }
 
+/// Ask the active desktop backend to apply a border accent color to a sandboxed app.
+pub async fn set_sandbox_border(socket_path: &Path, app_id: &str, hex_color: &str) -> Result<()> {
+    let resp = send_request(
+        socket_path,
+        &ControlRequest::SetSandboxBorder { app_id, hex_color },
+    )
+    .await?;
+
+    match resp {
+        ControlResponse::BorderSet { .. } => Ok(()),
+        ControlResponse::Error { message } => bail!("set_sandbox_border failed: {message}"),
+        other => bail!("unexpected control socket response: {other:?}"),
+    }
+}
+
 async fn send_request(socket_path: &Path, req: &ControlRequest<'_>) -> Result<ControlResponse> {
     let stream = UnixStream::connect(socket_path).await.with_context(|| {
         format!(
@@ -123,31 +178,48 @@ mod tests {
     use tokio::net::UnixListener;
 
     #[tokio::test]
-    async fn register_and_unregister_round_trip() {
+    async fn register_border_and_unregister_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("control.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
         let server = tokio::spawn(async move {
-            for idx in 0..2 {
+            for idx in 0..3 {
                 let (stream, _) = listener.accept().await.unwrap();
                 let (reader, mut writer) = stream.into_split();
                 let mut lines = BufReader::new(reader).lines();
                 let req_line = lines.next_line().await.unwrap().unwrap();
                 let val: serde_json::Value = serde_json::from_str(&req_line).unwrap();
-                let reply = if idx == 0 {
-                    assert_eq!(val["op"], "register_sandbox");
-                    serde_json::json!({
-                        "status": "registered",
-                        "mcp_url": "http://127.0.0.1:5200/mcp",
-                        "bearer_token": "abc123"
-                    })
-                } else {
-                    assert_eq!(val["op"], "unregister_sandbox");
-                    serde_json::json!({
-                        "status": "unregistered",
-                        "removed": true
-                    })
+                let reply = match idx {
+                    0 => {
+                        assert_eq!(val["op"], "register_sandbox");
+                        assert_eq!(val["kind"], "gui");
+                        assert_eq!(val["app_id"], "org.example.Editor");
+                        assert_eq!(val["container_name"], "chinstrap-gui-uuid-1");
+                        assert_eq!(val["pid"], 1234);
+                        serde_json::json!({
+                            "status": "registered",
+                            "mcp_url": "http://127.0.0.1:5200/mcp",
+                            "bearer_token": "abc123"
+                        })
+                    }
+                    1 => {
+                        assert_eq!(val["op"], "set_sandbox_border");
+                        assert_eq!(val["app_id"], "org.example.Editor");
+                        assert_eq!(val["hex_color"], "#7fc8ff");
+                        serde_json::json!({
+                            "status": "border_set",
+                            "app_id": "org.example.Editor",
+                            "hex_color": "#7fc8ff"
+                        })
+                    }
+                    _ => {
+                        assert_eq!(val["op"], "unregister_sandbox");
+                        serde_json::json!({
+                            "status": "unregistered",
+                            "removed": true
+                        })
+                    }
                 };
                 writer
                     .write_all(format!("{reply}\n").as_bytes())
@@ -157,11 +229,26 @@ mod tests {
             }
         });
 
-        let reg = register_sandbox(&sock, "uuid-1", Path::new("/ws"), "img:latest")
-            .await
-            .unwrap();
+        let reg = register_sandbox(
+            &sock,
+            &RegisterSandboxParams {
+                instance_id: "uuid-1",
+                kind: SandboxKind::Gui,
+                app_id: Some("org.example.Editor"),
+                workspace: Some(Path::new("/ws")),
+                image: "img:latest",
+                container_name: Some("chinstrap-gui-uuid-1"),
+                pid: Some(1234),
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(reg.mcp_url, "http://127.0.0.1:5200/mcp");
         assert_eq!(reg.bearer_token, "abc123");
+
+        set_sandbox_border(&sock, "org.example.Editor", "#7fc8ff")
+            .await
+            .unwrap();
 
         let removed = unregister_sandbox(&sock, "uuid-1").await.unwrap();
         assert!(removed);

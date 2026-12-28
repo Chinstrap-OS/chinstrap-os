@@ -12,7 +12,7 @@
 # ------------------------------------------------------------------------------
 FROM registry.fedoraproject.org/fedora:45 AS rust-builder
 
-RUN dnf -y install rust cargo \
+RUN dnf -y install rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-devel \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -49,7 +49,6 @@ RUN dnf -y install --setopt=install_weak_deps=False \
 # Install Chinstrap control-plane binaries
 COPY --from=rust-builder /build/target/release/chinstrap-agentd /usr/bin/chinstrap-agentd
 COPY --from=rust-builder /build/target/release/chinstrap-run /usr/bin/chinstrap-run
-COPY --from=rust-builder /build/target/release/cosmic-applet-chinstrap /usr/bin/cosmic-applet-chinstrap
 
 # Copy system configuration overlays, portal rules, skel configs, and RO skills
 COPY system_files/ /
@@ -61,6 +60,9 @@ RUN systemctl --global enable chinstrap-agentd.service
 # Stage 3: COSMIC target (default floating/dock desktop with opt-in auto-tiling)
 # ------------------------------------------------------------------------------
 FROM core AS cosmic
+
+# Install the native libcosmic panel applet for COSMIC-based targets
+COPY --from=rust-builder /build/target/release/cosmic-applet-chinstrap /usr/bin/cosmic-applet-chinstrap
 
 RUN dnf -y install \
         @cosmic-desktop-environment \

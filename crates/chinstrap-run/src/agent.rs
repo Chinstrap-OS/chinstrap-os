@@ -22,17 +22,28 @@ pub struct SandboxLaunchEnv {
 pub struct CommandSpec {
     pub program: String,
     pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 impl CommandSpec {
     pub fn exec(&self) -> Result<i32> {
-        let status = Command::new(&self.program).args(&self.args).status()?;
+        let status = Command::new(&self.program)
+            .args(&self.args)
+            .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .status()?;
         Ok(status.code().unwrap_or(1))
     }
 }
 
 impl fmt::Display for CommandSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (k, v) in &self.env {
+            if v.contains(' ') || v.contains('\t') {
+                write!(f, "{k}='{v}' ")?;
+            } else {
+                write!(f, "{k}={v} ")?;
+            }
+        }
         write!(f, "{}", self.program)?;
         for arg in &self.args {
             if arg.contains(' ') || arg.contains('\t') {
@@ -45,12 +56,10 @@ impl fmt::Display for CommandSpec {
     }
 }
 
-/// Enforce rootless execution for `crun-krun` + `passt` isolation.
+/// Enforce rootless execution for Chinstrap sandboxes.
 pub fn ensure_rootless(euid: u32) -> Result<()> {
     if euid == 0 {
-        bail!(
-            "refusing to run `chinstrap-run agent` as root (UID 0): rootless Podman with `krun.use_passt=1` is required"
-        );
+        bail!("refusing to run `chinstrap-run` as root (UID 0): rootless execution is required");
     }
     Ok(())
 }
@@ -181,6 +190,8 @@ pub fn build_agent_command(
     let mut args = vec![
         "run".to_string(),
         "--rm".to_string(),
+        "--name".to_string(),
+        format!("chinstrap-agent-{}", sandbox.instance_id),
         "-it".to_string(),
         "--runtime=krun".to_string(),
         "--annotation".to_string(),
@@ -213,6 +224,7 @@ pub fn build_agent_command(
     Ok(CommandSpec {
         program: "podman".to_string(),
         args,
+        env: Vec::new(),
     })
 }
 
@@ -257,6 +269,9 @@ mod tests {
 
         assert_eq!(spec.program, "podman");
         assert!(spec.args.contains(&"--rm".to_string()));
+        assert!(spec
+            .args
+            .contains(&"chinstrap-agent-11111111-2222-4333-8444-555555555555".to_string()));
         assert!(spec.args.contains(&"-it".to_string()));
         assert!(spec.args.contains(&"--runtime=krun".to_string()));
         assert!(spec.args.contains(&"krun.use_passt=1".to_string()));

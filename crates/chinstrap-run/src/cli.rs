@@ -67,7 +67,8 @@ pub enum GpuMode {
     /// Force `muvm` + `virtio-gpu` path.
     Muvm,
     /// Force rootless Podman + NVIDIA CDI path.
-    Nvidia,
+    #[value(name = "nvidia-podman", alias = "nvidia")]
+    NvidiaPodman,
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -80,9 +81,21 @@ pub struct GuiArgs {
     #[arg(long)]
     pub image: String,
 
-    /// GPU dispatch override (`auto`, `muvm`, or `nvidia`).
-    #[arg(long, value_enum, default_value_t = GpuMode::Auto)]
-    pub gpu: GpuMode,
+    /// Optional host workspace directory mounted read-write at `/workspace`.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+
+    /// Optional hex accent color (`#RRGGBB` or `#RRGGBBAA`) for the sandbox window border.
+    #[arg(long)]
+    pub border_color: Option<String>,
+
+    /// GPU dispatch override (`auto`, `muvm`, or `nvidia-podman`).
+    #[arg(long, alias = "gpu", value_enum, default_value_t = GpuMode::Auto)]
+    pub backend: GpuMode,
+
+    /// Override the host-only `chinstrap-agentd` control socket path.
+    #[arg(long, env = "CHINSTRAP_CONTROL_SOCKET")]
+    pub control_socket: Option<PathBuf>,
 
     /// Print the generated command instead of executing it.
     #[arg(long)]

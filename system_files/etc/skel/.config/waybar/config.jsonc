@@ -1,0 +1,47 @@
+// Chinstrap OS — Starter Waybar configuration for Niri and Sway sessions
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "spacing": 6,
+    "modules-left": [
+        "niri/workspaces",
+        "sway/workspaces",
+        "niri/window",
+        "sway/window"
+    ],
+    "modules-center": [
+        "clock"
+    ],
+    "modules-right": [
+        "custom/chinstrap",
+        "pulseaudio",
+        "network",
+        "tray"
+    ],
+    "custom/chinstrap": {
+        "exec": "chinstrap-agentd status --waybar",
+        "return-type": "json",
+        "interval": 2,
+        "tooltip": true,
+        "on-click": "chinstrap-agentd status"
+    },
+    "clock": {
+        "format": "{:%a %b %d  %H:%M}",
+        "tooltip-format": "{:%Y-%m-%d %H:%M:%S}"
+    },
+    "pulseaudio": {
+        "format": "VOL {volume}%",
+        "format-muted": "MUTED",
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+    "network": {
+        "format-wifi": "{essid}",
+        "format-ethernet": "ETH",
+        "format-disconnected": "OFFLINE",
+        "tooltip-format": "{ifname}: {ipaddr}"
+    },
+    "tray": {
+        "spacing": 8
+    }
+}

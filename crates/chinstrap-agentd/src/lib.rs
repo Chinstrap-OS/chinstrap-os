@@ -6,3 +6,4 @@ pub mod config_tx;
 pub mod control;
 pub mod mcp;
 pub mod registry;
+pub mod status;
