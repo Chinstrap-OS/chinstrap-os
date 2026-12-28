@@ -9,6 +9,14 @@ use std::process::Command;
 /// Read-only path inside the OS image holding Chinstrap agent skill Markdown files.
 pub const SKILLS_HOST_DIR: &str = "/usr/share/chinstrap/skills";
 
+/// Host-registered MCP connection metadata injected into the agent microVM via env vars.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxLaunchEnv {
+    pub instance_id: String,
+    pub guest_mcp_url: String,
+    pub bearer_token: String,
+}
+
 /// Fully constructed external command ready to print (`--dry-run`) or execute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
@@ -37,9 +45,73 @@ impl fmt::Display for CommandSpec {
     }
 }
 
-/// Reject dangerous workspace mounts that would leak host secrets into an agent microVM.
-pub fn validate_workspace_path(workspace: &Path, home_dir: Option<&Path>) -> Result<()> {
-    let normalized = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+/// Enforce rootless execution for `crun-krun` + `passt` isolation.
+pub fn ensure_rootless(euid: u32) -> Result<()> {
+    if euid == 0 {
+        bail!(
+            "refusing to run `chinstrap-run agent` as root (UID 0): rootless Podman with `krun.use_passt=1` is required"
+        );
+    }
+    Ok(())
+}
+
+/// Check the current process effective UID and refuse UID 0.
+pub fn check_rootless() -> Result<()> {
+    let euid = unsafe { libc::geteuid() };
+    ensure_rootless(euid)
+}
+
+/// Rewrite a loopback host MCP URL (`127.0.0.1`, `localhost`, or `[::1]`) so the
+/// microVM guest can reach it over `passt` networking.
+pub fn rewrite_mcp_url_for_guest(mcp_url: &str, mcp_host: &str) -> Result<String> {
+    let trimmed_host = mcp_host.trim();
+    if trimmed_host.is_empty() {
+        bail!("--mcp-host must not be empty");
+    }
+
+    let formatted_host = if trimmed_host.contains(':') && !trimmed_host.starts_with('[') {
+        format!("[{trimmed_host}]")
+    } else {
+        trimmed_host.to_string()
+    };
+
+    let (scheme, rest) = mcp_url
+        .split_once("://")
+        .ok_or_else(|| anyhow::anyhow!("invalid MCP URL '{mcp_url}': missing scheme"))?;
+
+    let (authority, path_and_query) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+
+    let (host_part, port_part) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let (ipv6, remainder) = after_bracket
+            .split_once(']')
+            .ok_or_else(|| anyhow::anyhow!("invalid IPv6 authority in MCP URL '{mcp_url}'"))?;
+        (ipv6, remainder)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h, &authority[h.len()..authority.len() - p.len() + p.len()])
+    } else {
+        (authority, "")
+    };
+
+    let is_loopback = matches!(host_part, "127.0.0.1" | "localhost" | "::1");
+    if is_loopback {
+        Ok(format!("{scheme}://{formatted_host}{port_part}{path_and_query}"))
+    } else {
+        Ok(mcp_url.to_string())
+    }
+}
+
+/// Reject dangerous workspace mounts that would leak host secrets or runtime sockets.
+pub fn validate_workspace_path(
+    workspace: &Path,
+    home_dir: Option<&Path>,
+    runtime_dir: Option<&Path>,
+) -> Result<()> {
+    let normalized = workspace
+        .canonicalize()
+        .unwrap_or_else(|_| workspace.to_path_buf());
 
     if normalized == Path::new("/") {
         bail!("refusing to mount host root '/' as /workspace");
@@ -47,13 +119,18 @@ pub fn validate_workspace_path(workspace: &Path, home_dir: Option<&Path>) -> Res
 
     if let Some(home) = home_dir {
         let home_norm = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-        let forbidden = [
-            (home_norm.clone(), "host $HOME"),
+        if normalized == home_norm {
+            bail!(
+                "refusing to mount host $HOME ({}) into agent microVM",
+                normalized.display()
+            );
+        }
+        let secret_dirs = [
             (home_norm.join(".ssh"), "~/.ssh"),
             (home_norm.join(".aws"), "~/.aws"),
         ];
-        for (path, label) in forbidden {
-            if normalized == path || (label != "host $HOME" && normalized.starts_with(&path)) {
+        for (path, label) in secret_dirs {
+            if normalized.starts_with(&path) {
                 bail!(
                     "refusing to mount {label} ({}) into agent microVM",
                     normalized.display()
@@ -62,11 +139,31 @@ pub fn validate_workspace_path(workspace: &Path, home_dir: Option<&Path>) -> Res
         }
     }
 
+    if let Some(runtime) = runtime_dir {
+        let rt_norm = runtime
+            .canonicalize()
+            .unwrap_or_else(|_| runtime.to_path_buf());
+        if normalized.starts_with(&rt_norm) {
+            bail!(
+                "refusing to mount host XDG runtime directory ({}) into agent microVM",
+                normalized.display()
+            );
+        }
+    }
+
     Ok(())
 }
 
-/// Build the `podman run --runtime=krun` invocation for an agent workload.
-pub fn build_agent_command(opts: &AgentArgs, home_dir: Option<&Path>) -> Result<CommandSpec> {
+/// Build the rootless `podman run --rm -it --runtime=krun` invocation for an agent microVM.
+pub fn build_agent_command(
+    opts: &AgentArgs,
+    home_dir: Option<&Path>,
+    runtime_dir: Option<&Path>,
+    euid: u32,
+    sandbox: &SandboxLaunchEnv,
+) -> Result<CommandSpec> {
+    ensure_rootless(euid)?;
+
     if opts.cpus == 0 {
         bail!("--cpus must be at least 1");
     }
@@ -74,20 +171,27 @@ pub fn build_agent_command(opts: &AgentArgs, home_dir: Option<&Path>) -> Result<
         bail!("--ram-mib must be at least 128 MiB for libkrun microVMs");
     }
 
-    validate_workspace_path(&opts.workspace, home_dir)?;
+    validate_workspace_path(&opts.workspace, home_dir, runtime_dir)?;
 
     let workspace_mount = format!("{}:/workspace:rw,Z", opts.workspace.display());
+    // `/usr` is read-only on immutable bootc/composefs images, so omit `,Z`
+    // (which would call `lsetxattr` on `/usr/share/chinstrap/skills` and fail with EROFS).
     let skills_mount = format!("{SKILLS_HOST_DIR}:{SKILLS_HOST_DIR}:ro");
 
     let mut args = vec![
         "run".to_string(),
         "--rm".to_string(),
+        "-it".to_string(),
         "--runtime=krun".to_string(),
+        "--annotation".to_string(),
+        "krun.use_passt=1".to_string(),
         "--annotation".to_string(),
         format!("krun.cpus={}", opts.cpus),
         "--annotation".to_string(),
         format!("krun.ram_mib={}", opts.ram_mib),
-        format!("--network={}", opts.network),
+        // Map `host.containers.internal` (`169.254.1.2`) to host loopback `127.0.0.1`
+        // so the microVM reaches `chinstrap-agentd` over `passt` without exposing it on LAN.
+        "--network=pasta:--map-host-loopback,169.254.1.2".to_string(),
         "--security-opt=no-new-privileges".to_string(),
         "--cap-drop=ALL".to_string(),
         "-v".to_string(),
@@ -96,6 +200,12 @@ pub fn build_agent_command(opts: &AgentArgs, home_dir: Option<&Path>) -> Result<
         skills_mount,
         "-w".to_string(),
         "/workspace".to_string(),
+        "-e".to_string(),
+        format!("CHINSTRAP_INSTANCE_ID={}", sandbox.instance_id),
+        "-e".to_string(),
+        format!("CHINSTRAP_MCP_URL={}", sandbox.guest_mcp_url),
+        "-e".to_string(),
+        format!("CHINSTRAP_MCP_TOKEN={}", sandbox.bearer_token),
         opts.image.clone(),
     ];
     args.extend(opts.cmd.iter().cloned());
@@ -117,42 +227,146 @@ mod tests {
             image: "ghcr.io/chinstrap-os/agent-base:latest".into(),
             cpus: 4,
             ram_mib: 4096,
-            network: "none".into(),
+            mcp_host: "host.containers.internal".into(),
+            control_socket: None,
             dry_run: true,
             cmd: vec!["uname".into(), "-r".into()],
         }
     }
 
+    fn sample_env() -> SandboxLaunchEnv {
+        SandboxLaunchEnv {
+            instance_id: "11111111-2222-4333-8444-555555555555".into(),
+            guest_mcp_url: "http://host.containers.internal:5200/mcp".into(),
+            bearer_token: "deadbeef".into(),
+        }
+    }
+
     #[test]
-    fn builds_isolated_krun_agent_command() {
+    fn builds_rootless_krun_passt_agent_command() {
         let home = Path::new("/home/dev");
-        let spec = build_agent_command(&sample_args(PathBuf::from("/home/dev/proj")), Some(home))
-            .expect("valid workspace should succeed");
+        let rt = Path::new("/run/user/1000");
+        let spec = build_agent_command(
+            &sample_args(PathBuf::from("/home/dev/proj")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env(),
+        )
+        .expect("valid workspace should succeed");
 
         assert_eq!(spec.program, "podman");
+        assert!(spec.args.contains(&"--rm".to_string()));
+        assert!(spec.args.contains(&"-it".to_string()));
         assert!(spec.args.contains(&"--runtime=krun".to_string()));
+        assert!(spec.args.contains(&"krun.use_passt=1".to_string()));
         assert!(spec.args.contains(&"krun.cpus=4".to_string()));
         assert!(spec.args.contains(&"krun.ram_mib=4096".to_string()));
-        assert!(spec.args.contains(&"--network=none".to_string()));
+        assert!(spec
+            .args
+            .contains(&"--network=pasta:--map-host-loopback,169.254.1.2".to_string()));
         assert!(spec.args.contains(&"/home/dev/proj:/workspace:rw,Z".to_string()));
         assert!(spec
             .args
             .contains(&"/usr/share/chinstrap/skills:/usr/share/chinstrap/skills:ro".to_string()));
-        assert!(!spec.args.iter().any(|a| a.contains(".ssh") || a.contains(".aws")));
+        assert!(spec
+            .args
+            .contains(&"CHINSTRAP_INSTANCE_ID=11111111-2222-4333-8444-555555555555".to_string()));
+        assert!(spec
+            .args
+            .contains(&"CHINSTRAP_MCP_URL=http://host.containers.internal:5200/mcp".to_string()));
+        assert!(spec.args.contains(&"CHINSTRAP_MCP_TOKEN=deadbeef".to_string()));
+        assert!(!spec
+            .args
+            .iter()
+            .any(|a| a.contains(".ssh") || a.contains(".aws") || a.contains("/run/user/1000")));
         assert_eq!(&spec.args[spec.args.len() - 2..], &["uname", "-r"]);
     }
 
     #[test]
-    fn rejects_home_ssh_aws_and_root_workspaces() {
+    fn refuses_root_uid() {
         let home = Path::new("/home/dev");
-        assert!(build_agent_command(&sample_args(PathBuf::from("/home/dev")), Some(home)).is_err());
-        assert!(
-            build_agent_command(&sample_args(PathBuf::from("/home/dev/.ssh")), Some(home)).is_err()
+        let rt = Path::new("/run/user/1000");
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/home/dev/proj")),
+            Some(home),
+            Some(rt),
+            0,
+            &sample_env(),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_home_ssh_aws_root_and_runtime_dir_workspaces() {
+        let home = Path::new("/home/dev");
+        let rt = Path::new("/run/user/1000");
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/home/dev")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env()
+        )
+        .is_err());
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/home/dev/.ssh")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env()
+        )
+        .is_err());
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/home/dev/.aws/sso")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env()
+        )
+        .is_err());
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/run/user/1000/chinstrap")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env()
+        )
+        .is_err());
+        assert!(build_agent_command(
+            &sample_args(PathBuf::from("/")),
+            Some(home),
+            Some(rt),
+            1000,
+            &sample_env()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rewrites_loopback_mcp_urls_for_passt_guest() {
+        assert_eq!(
+            rewrite_mcp_url_for_guest("http://127.0.0.1:5200/mcp", "host.containers.internal")
+                .unwrap(),
+            "http://host.containers.internal:5200/mcp"
         );
-        assert!(
-            build_agent_command(&sample_args(PathBuf::from("/home/dev/.aws/sso")), Some(home))
-                .is_err()
+        assert_eq!(
+            rewrite_mcp_url_for_guest("http://localhost:5234/mcp", "169.254.1.2").unwrap(),
+            "http://169.254.1.2:5234/mcp"
         );
-        assert!(build_agent_command(&sample_args(PathBuf::from("/")), Some(home)).is_err());
+        assert_eq!(
+            rewrite_mcp_url_for_guest("http://[::1]:5200/mcp", "host.containers.internal")
+                .unwrap(),
+            "http://host.containers.internal:5200/mcp"
+        );
+        assert_eq!(
+            rewrite_mcp_url_for_guest("http://127.0.0.1:5200/mcp", "fd00::1").unwrap(),
+            "http://[fd00::1]:5200/mcp"
+        );
+        assert_eq!(
+            rewrite_mcp_url_for_guest("http://custom.internal:8080/mcp", "host.containers.internal")
+                .unwrap(),
+            "http://custom.internal:8080/mcp"
+        );
     }
 }

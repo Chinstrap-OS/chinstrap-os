@@ -67,8 +67,8 @@ pub trait DesktopBackend: Send + Sync {
     /// Request a tiling mode change on the active workspace/session.
     async fn set_tiling_mode(&self, mode: TilingMode) -> Result<()>;
 
-    /// Validate a candidate configuration file without applying it.
-    async fn validate_config(&self, path: &Path, content: &str) -> Result<ValidationResult>;
+    /// Validate a staged candidate configuration file without applying it.
+    async fn validate_config(&self, staged_path: &Path) -> Result<ValidationResult>;
 
     /// Reload compositor configuration after an approved change is applied.
     async fn reload(&self) -> Result<()>;
@@ -90,15 +90,15 @@ pub fn detect_backend_from_value(desktop: Option<&str>) -> Box<dyn DesktopBacken
     if let Some(raw) = desktop {
         for token in raw.split(':').map(|s| s.trim().to_ascii_lowercase()) {
             match token.as_str() {
-                "niri" => return Box::new(NiriBackend::default()),
-                "sway" => return Box::new(SwayBackend::default()),
-                "cosmic" => return Box::new(CosmicBackend::default()),
+                "niri" => return Box::new(NiriBackend),
+                "sway" => return Box::new(SwayBackend),
+                "cosmic" => return Box::new(CosmicBackend),
                 _ => continue,
             }
         }
     }
 
-    Box::new(CosmicBackend::default())
+    Box::new(CosmicBackend)
 }
 
 #[cfg(test)]

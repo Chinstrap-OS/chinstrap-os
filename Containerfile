@@ -17,7 +17,7 @@ RUN dnf -y install rust cargo \
     && rm -rf /var/cache/dnf
 
 WORKDIR /build
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
 
 RUN cargo build --release --workspace
@@ -42,6 +42,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         wl-clipboard \
         git \
         jq \
+        zenity \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 

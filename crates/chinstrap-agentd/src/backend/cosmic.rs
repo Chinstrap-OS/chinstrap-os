@@ -1,7 +1,7 @@
 //! COSMIC desktop backend (default floating/dock desktop with opt-in auto-tiling).
 
 use super::{DesktopBackend, TilingMode, ValidationResult, WindowInfo};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use std::path::Path;
 use tracing::{debug, info};
@@ -26,12 +26,14 @@ impl DesktopBackend for CosmicBackend {
         Ok(())
     }
 
-    async fn validate_config(&self, path: &Path, content: &str) -> Result<ValidationResult> {
-        match ron::from_str::<ron::Value>(content) {
+    async fn validate_config(&self, staged_path: &Path) -> Result<ValidationResult> {
+        let content = tokio::fs::read_to_string(staged_path)
+            .await
+            .with_context(|| format!("failed to read staged RON file {}", staged_path.display()))?;
+        match ron::from_str::<ron::Value>(&content) {
             Ok(_) => Ok(ValidationResult::ok()),
             Err(err) => Ok(ValidationResult::invalid(format!(
-                "Invalid RON syntax in {}: {err}",
-                path.display()
+                "Invalid RON syntax: {err}"
             ))),
         }
     }
@@ -54,21 +56,25 @@ impl DesktopBackend for CosmicBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[tokio::test]
     async fn validates_ron_syntax() {
         let backend = CosmicBackend;
-        let path = Path::new("cosmic/com.system76.CosmicComp/v1/autotile");
 
+        let mut valid_file = tempfile::NamedTempFile::new().unwrap();
+        write!(valid_file, "(enabled: true, gaps: (inner: 8, outer: 4))").unwrap();
         let valid = backend
-            .validate_config(path, "(enabled: true, gaps: (inner: 8, outer: 4))")
+            .validate_config(valid_file.path())
             .await
             .expect("validate_config should not fail unexpectedly");
         assert!(valid.valid);
         assert!(valid.diagnostics.is_empty());
 
+        let mut invalid_file = tempfile::NamedTempFile::new().unwrap();
+        write!(invalid_file, "(enabled: true, gaps: [unclosed").unwrap();
         let invalid = backend
-            .validate_config(path, "(enabled: true, gaps: [unclosed")
+            .validate_config(invalid_file.path())
             .await
             .expect("validate_config should return invalid ValidationResult");
         assert!(!invalid.valid);
