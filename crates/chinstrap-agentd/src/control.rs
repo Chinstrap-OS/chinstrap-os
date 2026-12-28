@@ -1,19 +1,23 @@
 //! Host-only JSON-over-Unix-socket control RPC (`$XDG_RUNTIME_DIR/chinstrap/control.sock`).
 
 use crate::approval::{ApprovalDecision, ApprovalQueue, ApprovalRequest};
-use crate::registry::{SandboxContext, SandboxRegistry};
+use crate::backend::DesktopBackend;
+use crate::registry::{SandboxContext, SandboxKind, SandboxRegistration, SandboxRegistry};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 /// Shared state backing the host control socket.
 pub struct ControlState {
+    pub backend: Arc<dyn DesktopBackend>,
     pub registry: SandboxRegistry,
     pub approval_queue: ApprovalQueue,
     pub mcp_url: String,
@@ -25,11 +29,27 @@ pub struct ControlState {
 pub enum ControlRequest {
     RegisterSandbox {
         instance_id: String,
-        workspace: PathBuf,
+        #[serde(default)]
+        kind: SandboxKind,
+        #[serde(default)]
+        app_id: Option<String>,
+        #[serde(default)]
+        workspace: Option<PathBuf>,
         image: String,
+        #[serde(default)]
+        container_name: Option<String>,
+        #[serde(default)]
+        pid: Option<u32>,
     },
     UnregisterSandbox {
         instance_id: String,
+    },
+    KillSandbox {
+        instance_id: String,
+    },
+    SetSandboxBorder {
+        app_id: String,
+        hex_color: String,
     },
     ListSandboxes,
     ListApprovals,
@@ -52,6 +72,13 @@ pub enum ControlResponse {
     Unregistered {
         removed: bool,
     },
+    Killed {
+        killed: bool,
+    },
+    BorderSet {
+        app_id: String,
+        hex_color: String,
+    },
     Sandboxes {
         sandboxes: Vec<SandboxContext>,
     },
@@ -67,14 +94,34 @@ pub enum ControlResponse {
     },
 }
 
+/// Validate that a border color is `#RRGGBB` or `#RRGGBBAA`.
+pub fn is_valid_hex_color(color: &str) -> bool {
+    let Some(hex) = color.strip_prefix('#') else {
+        return false;
+    };
+    (hex.len() == 6 || hex.len() == 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Dispatch a single control socket RPC request.
-pub fn handle_control_request(state: &ControlState, req: ControlRequest) -> ControlResponse {
+pub async fn handle_control_request(state: &ControlState, req: ControlRequest) -> ControlResponse {
     match req {
         ControlRequest::RegisterSandbox {
             instance_id,
+            kind,
+            app_id,
             workspace,
             image,
-        } => match state.registry.register(instance_id, workspace, image) {
+            container_name,
+            pid,
+        } => match state.registry.register(SandboxRegistration {
+            instance_id,
+            kind,
+            app_id,
+            image,
+            workspace,
+            container_name,
+            pid,
+        }) {
             Ok(bearer_token) => ControlResponse::Registered {
                 mcp_url: state.mcp_url.clone(),
                 bearer_token,
@@ -86,6 +133,40 @@ pub fn handle_control_request(state: &ControlState, req: ControlRequest) -> Cont
         ControlRequest::UnregisterSandbox { instance_id } => {
             let removed = state.registry.unregister(&instance_id);
             ControlResponse::Unregistered { removed }
+        }
+        ControlRequest::KillSandbox { instance_id } => {
+            let Some(ctx) = state.registry.take(&instance_id) else {
+                return ControlResponse::Killed { killed: false };
+            };
+            info!(
+                instance_id = %ctx.instance_id,
+                kind = %ctx.kind,
+                container = ?ctx.container_name,
+                pid = ?ctx.pid,
+                "revoked sandbox token; terminating workload"
+            );
+            terminate_sandbox(&ctx).await;
+            ControlResponse::Killed { killed: true }
+        }
+        ControlRequest::SetSandboxBorder { app_id, hex_color } => {
+            if app_id.trim().is_empty() {
+                return ControlResponse::Error {
+                    message: "app_id must not be empty".into(),
+                };
+            }
+            if !is_valid_hex_color(&hex_color) {
+                return ControlResponse::Error {
+                    message: format!(
+                        "invalid hex color '{hex_color}': expected #RRGGBB or #RRGGBBAA"
+                    ),
+                };
+            }
+            match state.backend.set_sandbox_border(&app_id, &hex_color).await {
+                Ok(()) => ControlResponse::BorderSet { app_id, hex_color },
+                Err(err) => ControlResponse::Error {
+                    message: format!("set_sandbox_border failed: {err}"),
+                },
+            }
         }
         ControlRequest::ListSandboxes => ControlResponse::Sandboxes {
             sandboxes: state.registry.list(),
@@ -107,6 +188,52 @@ pub fn handle_control_request(state: &ControlState, req: ControlRequest) -> Cont
             ControlResponse::ApprovalDecided {
                 request_id,
                 decided,
+            }
+        }
+    }
+}
+
+async fn terminate_sandbox(ctx: &SandboxContext) {
+    let mut container_killed = false;
+    if let Some(name) = ctx.container_name.as_deref() {
+        match Command::new("podman").args(["kill", name]).output().await {
+            Ok(out) if out.status.success() => {
+                container_killed = true;
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                warn!(
+                    instance_id = %ctx.instance_id,
+                    container = name,
+                    status = %out.status,
+                    stderr = %stderr.trim(),
+                    "podman kill did not succeed; falling back to tracked PID"
+                );
+            }
+            Err(err) => {
+                warn!(
+                    instance_id = %ctx.instance_id,
+                    container = name,
+                    error = %err,
+                    "failed to spawn podman kill; falling back to tracked PID"
+                );
+            }
+        }
+    }
+
+    if !container_killed {
+        if let Some(pid) = ctx.pid {
+            // Refuse to signal PID 0, init (PID 1), or ourselves.
+            if pid > 1 && pid != std::process::id() {
+                let target = pid as libc::pid_t;
+                unsafe { libc::kill(target, libc::SIGTERM) };
+                for _ in 0..5 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    if unsafe { libc::kill(target, 0) } != 0 {
+                        return;
+                    }
+                }
+                unsafe { libc::kill(target, libc::SIGKILL) };
             }
         }
     }
@@ -171,7 +298,7 @@ async fn handle_connection(stream: UnixStream, state: Arc<ControlState>) -> Resu
             continue;
         }
         let response = match serde_json::from_str::<ControlRequest>(&line) {
-            Ok(req) => handle_control_request(&state, req),
+            Ok(req) => handle_control_request(&state, req).await,
             Err(err) => ControlResponse::Error {
                 message: format!("invalid control request: {err}"),
             },

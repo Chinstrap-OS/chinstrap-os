@@ -4,15 +4,58 @@ use anyhow::{bail, Result};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Verified identity and metadata for an active microVM sandbox.
+/// Classification of a managed Chinstrap OS sandbox workload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxKind {
+    #[default]
+    Agent,
+    Gui,
+}
+
+impl fmt::Display for SandboxKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SandboxKind::Agent => f.write_str("agent"),
+            SandboxKind::Gui => f.write_str("gui"),
+        }
+    }
+}
+
+/// Verified identity and metadata for an active agent or GUI sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxContext {
     pub instance_id: String,
-    pub workspace: PathBuf,
+    #[serde(default)]
+    pub kind: SandboxKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    #[serde(default)]
+    pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+}
+
+/// Registration metadata provided by `chinstrap-run` over `control.sock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxRegistration {
+    pub instance_id: String,
+    pub kind: SandboxKind,
+    pub app_id: Option<String>,
+    pub image: String,
+    pub workspace: Option<PathBuf>,
+    pub container_name: Option<String>,
+    pub pid: Option<u32>,
 }
 
 #[derive(Default)]
@@ -35,28 +78,35 @@ impl SandboxRegistry {
     /// Register a sandbox and mint a fresh 256-bit cryptographic random bearer token.
     ///
     /// Re-registering an existing `instance_id` revokes its previous token.
-    pub fn register(
-        &self,
-        instance_id: String,
-        workspace: PathBuf,
-        image: String,
-    ) -> Result<String> {
-        if instance_id.trim().is_empty() {
+    pub fn register(&self, reg: SandboxRegistration) -> Result<String> {
+        if reg.instance_id.trim().is_empty() {
             bail!("instance_id must not be empty");
         }
 
         let token = mint_bearer_token();
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         let ctx = SandboxContext {
-            instance_id: instance_id.clone(),
-            workspace,
-            image,
+            instance_id: reg.instance_id.clone(),
+            kind: reg.kind,
+            app_id: reg.app_id,
+            image: reg.image,
+            workspace: reg.workspace,
+            started_at,
+            container_name: reg.container_name,
+            pid: reg.pid,
         };
 
         let mut inner = self
             .inner
             .write()
             .expect("sandbox registry lock poisoned");
-        if let Some(old_token) = inner.token_by_instance.insert(instance_id, token.clone()) {
+        if let Some(old_token) = inner
+            .token_by_instance
+            .insert(reg.instance_id, token.clone())
+        {
             inner.by_token.remove(&old_token);
         }
         inner.by_token.insert(token.clone(), ctx);
@@ -64,20 +114,21 @@ impl SandboxRegistry {
         Ok(token)
     }
 
-    /// Revoke the token and remove the record for `instance_id`.
-    ///
-    /// Returns `true` if a sandbox was removed.
-    pub fn unregister(&self, instance_id: &str) -> bool {
+    /// Atomically revoke the token, remove the record for `instance_id`, and return it.
+    pub fn take(&self, instance_id: &str) -> Option<SandboxContext> {
         let mut inner = self
             .inner
             .write()
             .expect("sandbox registry lock poisoned");
-        if let Some(token) = inner.token_by_instance.remove(instance_id) {
-            inner.by_token.remove(&token);
-            true
-        } else {
-            false
-        }
+        let token = inner.token_by_instance.remove(instance_id)?;
+        inner.by_token.remove(&token)
+    }
+
+    /// Revoke the token and remove the record for `instance_id`.
+    ///
+    /// Returns `true` if a sandbox was removed.
+    pub fn unregister(&self, instance_id: &str) -> bool {
+        self.take(instance_id).is_some()
     }
 
     /// Validate a bearer token using constant-time byte comparison.
@@ -142,10 +193,26 @@ mod tests {
         let reg = SandboxRegistry::new();
 
         let tok1 = reg
-            .register("inst-1".into(), "/ws/a".into(), "img:1".into())
+            .register(SandboxRegistration {
+                instance_id: "inst-1".into(),
+                kind: SandboxKind::Agent,
+                app_id: None,
+                workspace: Some("/ws/a".into()),
+                image: "img:1".into(),
+                container_name: Some("chinstrap-agent-inst-1".into()),
+                pid: Some(4242),
+            })
             .unwrap();
         let tok2 = reg
-            .register("inst-2".into(), "/ws/b".into(), "img:2".into())
+            .register(SandboxRegistration {
+                instance_id: "inst-2".into(),
+                kind: SandboxKind::Gui,
+                app_id: Some("org.example.Editor".into()),
+                workspace: None,
+                image: "img:2".into(),
+                container_name: Some("chinstrap-gui-inst-2".into()),
+                pid: Some(4343),
+            })
             .unwrap();
 
         assert_eq!(tok1.len(), 64);
@@ -154,24 +221,43 @@ mod tests {
 
         let ctx1 = reg.lookup_by_token(&tok1).expect("tok1 should be valid");
         assert_eq!(ctx1.instance_id, "inst-1");
-        assert_eq!(ctx1.workspace, PathBuf::from("/ws/a"));
+        assert_eq!(ctx1.kind, SandboxKind::Agent);
+        assert_eq!(ctx1.workspace, Some(PathBuf::from("/ws/a")));
         assert_eq!(ctx1.image, "img:1");
+        assert_eq!(ctx1.container_name.as_deref(), Some("chinstrap-agent-inst-1"));
+        assert_eq!(ctx1.pid, Some(4242));
+        assert!(ctx1.started_at > 0);
+
+        let ctx2 = reg.lookup_by_token(&tok2).expect("tok2 should be valid");
+        assert_eq!(ctx2.kind, SandboxKind::Gui);
+        assert_eq!(ctx2.app_id.as_deref(), Some("org.example.Editor"));
+        assert_eq!(ctx2.workspace, None);
 
         assert!(reg.lookup_by_token("deadbeef").is_none());
         assert_eq!(reg.list().len(), 2);
 
         // Re-register rotates token and revokes old one.
         let tok1_new = reg
-            .register("inst-1".into(), "/ws/a2".into(), "img:1b".into())
+            .register(SandboxRegistration {
+                instance_id: "inst-1".into(),
+                kind: SandboxKind::Agent,
+                app_id: None,
+                workspace: Some("/ws/a2".into()),
+                image: "img:1b".into(),
+                container_name: None,
+                pid: None,
+            })
             .unwrap();
         assert_ne!(tok1, tok1_new);
         assert!(reg.lookup_by_token(&tok1).is_none());
         assert_eq!(
             reg.lookup_by_token(&tok1_new).unwrap().workspace,
-            PathBuf::from("/ws/a2")
+            Some(PathBuf::from("/ws/a2"))
         );
 
-        assert!(reg.unregister("inst-1"));
+        let taken = reg.take("inst-1").expect("inst-1 should be taken");
+        assert_eq!(taken.instance_id, "inst-1");
+        assert!(reg.take("inst-1").is_none());
         assert!(!reg.unregister("inst-1"));
         assert!(reg.lookup_by_token(&tok1_new).is_none());
         assert_eq!(reg.list().len(), 1);
@@ -180,6 +266,16 @@ mod tests {
     #[test]
     fn rejects_empty_instance_id() {
         let reg = SandboxRegistry::new();
-        assert!(reg.register("   ".into(), "/ws".into(), "img".into()).is_err());
+        assert!(reg
+            .register(SandboxRegistration {
+                instance_id: "   ".into(),
+                kind: SandboxKind::Agent,
+                app_id: None,
+                workspace: Some("/ws".into()),
+                image: "img".into(),
+                container_name: None,
+                pid: None,
+            })
+            .is_err());
     }
 }

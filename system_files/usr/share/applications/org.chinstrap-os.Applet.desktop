@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Chinstrap Sandboxes
+Comment=Monitor and control Chinstrap OS sandboxes and config approvals
+Exec=/usr/bin/cosmic-applet-chinstrap
+Icon=security-high-symbolic
+Type=Application
+NoDisplay=true
+X-CosmicApplet=true
+X-CosmicHoverPopup=Auto

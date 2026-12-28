@@ -1,14 +1,19 @@
 use anyhow::Result;
 use chinstrap_run::agent::{
     build_agent_command, check_rootless, rewrite_mcp_url_for_guest, validate_workspace_path,
-    SandboxLaunchEnv,
+    CommandSpec, SandboxLaunchEnv,
 };
-use chinstrap_run::cli::{AgentArgs, Cli, Commands};
+use chinstrap_run::cli::{AgentArgs, Cli, Commands, GuiArgs};
 use chinstrap_run::control_client::{
-    default_control_socket_path, register_sandbox, unregister_sandbox,
+    default_control_socket_path, register_sandbox, set_sandbox_border, unregister_sandbox,
+    RegisterSandboxParams, SandboxKind,
 };
-use chinstrap_run::gui::{build_gui_command, resolve_gpu_backend, DEFAULT_NVIDIA_DEVICE};
-use chinstrap_run::wayland_security::{mint_wayland_security_context, SecurityContextSpec};
+use chinstrap_run::gui::{
+    build_gui_command, resolve_border_color, resolve_gpu_backend, DEFAULT_NVIDIA_DEVICE,
+};
+use chinstrap_run::wayland_security::{
+    mint_wayland_security_context, RestrictedWaylandHandle, SecurityContextSpec,
+};
 use clap::Parser;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -28,29 +33,7 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Commands::Agent(args) => run_agent(args).await,
-        Commands::Gui(args) => {
-            let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/run/user/1000"));
-            let backend = resolve_gpu_backend(args.gpu, Path::new(DEFAULT_NVIDIA_DEVICE));
-            let socket = mint_wayland_security_context(
-                &SecurityContextSpec::new(&args.app_id),
-                &runtime_dir,
-            )?;
-            info!(
-                app_id = %args.app_id,
-                ?backend,
-                wayland_stub = socket.is_stub,
-                "prepared GUI sandbox launch"
-            );
-            let spec = build_gui_command(&args, backend, &socket);
-            if args.dry_run {
-                println!("{spec}");
-                return Ok(());
-            }
-            let code = spec.exec()?;
-            std::process::exit(code);
-        }
+        Commands::Gui(args) => run_gui(args).await,
     }
 }
 
@@ -63,6 +46,7 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
     validate_workspace_path(&args.workspace, home_dir.as_deref(), runtime_dir.as_deref())?;
 
     let instance_id = Uuid::new_v4().to_string();
+    let container_name = format!("chinstrap-agent-{instance_id}");
 
     if args.dry_run {
         let placeholder_url = format!("http://{}:5200/mcp", args.mcp_host);
@@ -72,7 +56,8 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
             guest_mcp_url,
             bearer_token: "<minted-by-chinstrap-agentd>".into(),
         };
-        let spec = build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
+        let spec =
+            build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
         println!("{spec}");
         return Ok(());
     }
@@ -82,11 +67,24 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
         .clone()
         .unwrap_or_else(default_control_socket_path);
 
-    let registered = register_sandbox(&control_socket, &instance_id, &args.workspace, &args.image).await?;
+    let registered = register_sandbox(
+        &control_socket,
+        &RegisterSandboxParams {
+            instance_id: &instance_id,
+            kind: SandboxKind::Agent,
+            app_id: None,
+            workspace: Some(&args.workspace),
+            image: &args.image,
+            container_name: Some(&container_name),
+            pid: Some(std::process::id()),
+        },
+    )
+    .await?;
     info!(
         instance_id = %instance_id,
+        container = %container_name,
         mcp_url = %registered.mcp_url,
-        "registered sandbox with chinstrap-agentd"
+        "registered agent sandbox with chinstrap-agentd"
     );
 
     let run_result: Result<i32> = async {
@@ -96,31 +94,9 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
             guest_mcp_url,
             bearer_token: registered.bearer_token.clone(),
         };
-        let spec = build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
-
-        let mut child = Command::new(&spec.program).args(&spec.args).spawn()?;
-        let pid = child.id();
-
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut sigterm = signal(SignalKind::terminate())?;
-
-        let status = tokio::select! {
-            wait_res = child.wait() => wait_res?,
-            _ = tokio::signal::ctrl_c() => {
-                if let Some(pid) = pid {
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-                }
-                child.wait().await?
-            }
-            _ = sigterm.recv() => {
-                if let Some(pid) = pid {
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-                }
-                child.wait().await?
-            }
-        };
-
-        Ok(status.code().unwrap_or(1))
+        let spec =
+            build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
+        spawn_and_wait(&spec).await
     }
     .await;
 
@@ -129,10 +105,147 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
         warn!(
             instance_id = %instance_id,
             error = %err,
-            "failed to unregister sandbox from chinstrap-agentd"
+            "failed to unregister agent sandbox from chinstrap-agentd"
         );
     }
 
     let code = run_result?;
     std::process::exit(code);
+}
+
+async fn run_gui(args: GuiArgs) -> Result<()> {
+    check_rootless()?;
+    let euid = unsafe { libc::geteuid() };
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/run/user/1000"));
+
+    if let Some(workspace) = args.workspace.as_deref() {
+        validate_workspace_path(workspace, home_dir.as_deref(), Some(&runtime_dir))?;
+    }
+
+    let border_color = resolve_border_color(&args.app_id, args.border_color.as_deref())?;
+    let instance_id = Uuid::new_v4().to_string();
+    let container_name = format!("chinstrap-gui-{instance_id}");
+    let backend = resolve_gpu_backend(args.backend, Path::new(DEFAULT_NVIDIA_DEVICE));
+
+    if args.dry_run {
+        let placeholder = RestrictedWaylandHandle::placeholder_for_dry_run(&runtime_dir, &instance_id);
+        let spec = build_gui_command(
+            &args,
+            backend,
+            placeholder.socket_path(),
+            &instance_id,
+            home_dir.as_deref(),
+            Some(&runtime_dir),
+            euid,
+        )?;
+        println!("{spec}");
+        return Ok(());
+    }
+
+    let wayland_handle = mint_wayland_security_context(
+        &SecurityContextSpec::new(&args.app_id, &instance_id),
+        &runtime_dir,
+    )?;
+
+    let control_socket = args
+        .control_socket
+        .clone()
+        .unwrap_or_else(default_control_socket_path);
+
+    if let Err(err) = register_sandbox(
+        &control_socket,
+        &RegisterSandboxParams {
+            instance_id: &instance_id,
+            kind: SandboxKind::Gui,
+            app_id: Some(&args.app_id),
+            workspace: args.workspace.as_deref(),
+            image: &args.image,
+            container_name: Some(&container_name),
+            pid: Some(std::process::id()),
+        },
+    )
+    .await
+    {
+        drop(wayland_handle);
+        return Err(err);
+    }
+
+    info!(
+        instance_id = %instance_id,
+        app_id = %args.app_id,
+        container = %container_name,
+        ?backend,
+        border_color = %border_color,
+        socket = %wayland_handle.socket_path().display(),
+        "registered GUI sandbox with chinstrap-agentd"
+    );
+
+    if let Err(err) = set_sandbox_border(&control_socket, &args.app_id, &border_color).await {
+        warn!(
+            app_id = %args.app_id,
+            border_color = %border_color,
+            error = %err,
+            "failed to apply sandbox border color (continuing)"
+        );
+    }
+
+    let run_result: Result<i32> = async {
+        let spec = build_gui_command(
+            &args,
+            backend,
+            wayland_handle.socket_path(),
+            &instance_id,
+            home_dir.as_deref(),
+            Some(&runtime_dir),
+            euid,
+        )?;
+        spawn_and_wait(&spec).await
+    }
+    .await;
+
+    // Always unregister and drop the Wayland handle BEFORE calling process::exit
+    // so close_write_fd closes (triggering compositor teardown) and the socket is unlinked.
+    if let Err(err) = unregister_sandbox(&control_socket, &instance_id).await {
+        warn!(
+            instance_id = %instance_id,
+            error = %err,
+            "failed to unregister GUI sandbox from chinstrap-agentd"
+        );
+    }
+    drop(wayland_handle);
+
+    let code = run_result?;
+    std::process::exit(code);
+}
+
+async fn spawn_and_wait(spec: &CommandSpec) -> Result<i32> {
+    let mut child = Command::new(&spec.program)
+        .args(&spec.args)
+        .envs(spec.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .spawn()?;
+    let pid = child.id();
+
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut sigterm = signal(SignalKind::terminate())?;
+
+    let status = tokio::select! {
+        wait_res = child.wait() => wait_res?,
+        _ = tokio::signal::ctrl_c() => {
+            if let Some(pid) = pid {
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            }
+            child.wait().await?
+        }
+        _ = sigterm.recv() => {
+            if let Some(pid) = pid {
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            }
+            child.wait().await?
+        }
+    };
+
+    Ok(status.code().unwrap_or(1))
 }

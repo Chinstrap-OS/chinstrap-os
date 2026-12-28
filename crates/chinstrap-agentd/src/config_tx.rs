@@ -640,8 +640,13 @@ mod tests {
     fn test_sandbox() -> SandboxContext {
         SandboxContext {
             instance_id: "inst-test-001".into(),
-            workspace: "/workspace".into(),
+            kind: crate::registry::SandboxKind::Agent,
+            app_id: None,
+            workspace: Some("/workspace".into()),
             image: "ghcr.io/chinstrap-os/agent:latest".into(),
+            started_at: 0,
+            container_name: None,
+            pid: None,
         }
     }
 

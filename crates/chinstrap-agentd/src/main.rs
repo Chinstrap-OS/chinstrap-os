@@ -7,6 +7,7 @@ use chinstrap_agentd::control::{
 };
 use chinstrap_agentd::mcp::bind_mcp_server;
 use chinstrap_agentd::registry::SandboxRegistry;
+use chinstrap_agentd::status::{format_human_status, format_waybar_offline, format_waybar_status};
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -56,10 +57,16 @@ enum Commands {
         #[command(subcommand)]
         action: ApprovalAction,
     },
-    /// Inspect active registered agent sandboxes.
+    /// Inspect active registered agent and GUI sandboxes.
     Sandboxes {
         #[command(subcommand)]
         action: SandboxAction,
+    },
+    /// Show active sandboxes and pending approvals (human table or Waybar JSON).
+    Status {
+        /// Output single-line JSON for Waybar custom modules.
+        #[arg(long)]
+        waybar: bool,
     },
 }
 
@@ -81,6 +88,8 @@ enum ApprovalAction {
 enum SandboxAction {
     /// List active registered sandboxes.
     List,
+    /// Revoke token and terminate a running sandbox by instance ID.
+    Kill { instance_id: String },
 }
 
 #[tokio::main]
@@ -114,6 +123,7 @@ async fn main() -> Result<()> {
         }
         Commands::Approvals { action } => handle_approvals_cli(&control_socket, action).await,
         Commands::Sandboxes { action } => handle_sandboxes_cli(&control_socket, action).await,
+        Commands::Status { waybar } => handle_status_cli(&control_socket, waybar).await,
     }
 }
 
@@ -154,6 +164,7 @@ async fn run_daemon(
 
     let mcp_url = format!("http://{actual_addr}/mcp");
     let control_state = Arc::new(ControlState {
+        backend: Arc::clone(&backend),
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
@@ -264,11 +275,19 @@ async fn handle_sandboxes_cli(socket_path: &Path, action: SandboxAction) -> Resu
                         println!("No active sandboxes.");
                     } else {
                         for sb in sandboxes {
+                            let ws = sb
+                                .workspace
+                                .as_deref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "-".to_string());
+                            let container = sb.container_name.as_deref().unwrap_or("-");
+                            let pid = sb
+                                .pid
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|| "-".to_string());
                             println!(
-                                "{}\t{}\t{}",
-                                sb.instance_id,
-                                sb.workspace.display(),
-                                sb.image
+                                "{}\t{}\t{}\t{}\t{}\t{}",
+                                sb.instance_id, sb.kind, ws, sb.image, container, pid
                             );
                         }
                     }
@@ -278,6 +297,65 @@ async fn handle_sandboxes_cli(socket_path: &Path, action: SandboxAction) -> Resu
                 other => bail!("unexpected control response: {other:?}"),
             }
         }
+        SandboxAction::Kill { instance_id } => {
+            let resp = send_control_request(
+                socket_path,
+                &ControlRequest::KillSandbox {
+                    instance_id: instance_id.clone(),
+                },
+            )
+            .await?;
+            match resp {
+                ControlResponse::Killed { killed: true } => {
+                    println!("Killed sandbox {instance_id}");
+                    Ok(())
+                }
+                ControlResponse::Killed { killed: false } => {
+                    bail!("no active sandbox found for instance_id '{instance_id}'")
+                }
+                ControlResponse::Error { message } => bail!("{message}"),
+                other => bail!("unexpected control response: {other:?}"),
+            }
+        }
+    }
+}
+
+async fn handle_status_cli(socket_path: &Path, waybar: bool) -> Result<()> {
+    let query = async {
+        let sb_resp = send_control_request(socket_path, &ControlRequest::ListSandboxes).await?;
+        let sandboxes = match sb_resp {
+            ControlResponse::Sandboxes { sandboxes } => sandboxes,
+            ControlResponse::Error { message } => bail!("{message}"),
+            other => bail!("unexpected list_sandboxes response: {other:?}"),
+        };
+
+        let ap_resp = send_control_request(socket_path, &ControlRequest::ListApprovals).await?;
+        let approvals = match ap_resp {
+            ControlResponse::Approvals { pending } => pending,
+            ControlResponse::Error { message } => bail!("{message}"),
+            other => bail!("unexpected list_approvals response: {other:?}"),
+        };
+
+        Ok((sandboxes, approvals))
+    }
+    .await;
+
+    match query {
+        Ok((sandboxes, approvals)) => {
+            if waybar {
+                let output = format_waybar_status(&sandboxes, &approvals);
+                println!("{}", serde_json::to_string(&output)?);
+            } else {
+                print!("{}", format_human_status(&sandboxes, &approvals));
+            }
+            Ok(())
+        }
+        Err(err) if waybar => {
+            let output = format_waybar_offline(&err.to_string());
+            println!("{}", serde_json::to_string(&output)?);
+            Ok(())
+        }
+        Err(err) => Err(err),
     }
 }
 

@@ -1,9 +1,16 @@
-//! Phase 2 stub for the Chinstrap OS COSMIC panel applet.
-//!
-//! Will be implemented with `libcosmic` to display active `crun-krun` agent
-//! microVMs, sandboxed GUI windows, and approval-gate prompts from
-//! `chinstrap-agentd`.
+//! Native COSMIC panel applet for monitoring Chinstrap OS sandboxes and approvals.
 
-fn main() {
-    println!("cosmic-applet-chinstrap: Phase 2 libcosmic panel applet stub");
+mod app;
+mod client;
+
+use tracing_subscriber::EnvFilter;
+
+fn main() -> cosmic::iced::Result {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    cosmic::applet::run::<app::ChinstrapApplet>(())
 }

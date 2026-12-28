@@ -4,6 +4,28 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Phase 2 libcosmic panel applet stub for Chinstrap OS sandbox and agent status"
+description = "Native libcosmic panel applet for Chinstrap OS sandbox and approval management"
 
 [dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dependencies.libcosmic]
+git = "https://github.com/pop-os/libcosmic.git"
+rev = "a5384bcb2d12bd392304f62f4f6c71934451aec8"
+default-features = false
+features = [
+    "applet",
+    "dbus-config",
+    "multi-window",
+    "tokio",
+    "wayland",
+    "winit",
+]
+
+[dev-dependencies]
+tempfile.workspace = true

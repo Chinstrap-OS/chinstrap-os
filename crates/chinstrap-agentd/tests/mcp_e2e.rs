@@ -7,7 +7,7 @@ use chinstrap_agentd::control::{
     send_control_request, serve_control_socket, ControlRequest, ControlResponse, ControlState,
 };
 use chinstrap_agentd::mcp::bind_mcp_server;
-use chinstrap_agentd::registry::SandboxRegistry;
+use chinstrap_agentd::registry::{SandboxKind, SandboxRegistry};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 struct RecordingCosmicBackend {
     reloads: Arc<AtomicUsize>,
     tiling_modes: Arc<Mutex<Vec<TilingMode>>>,
+    borders: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 #[async_trait]
@@ -50,7 +51,11 @@ impl DesktopBackend for RecordingCosmicBackend {
         Ok(())
     }
 
-    async fn set_sandbox_border(&self, _window_id: &str, _color: &str) -> Result<()> {
+    async fn set_sandbox_border(&self, window_id: &str, color: &str) -> Result<()> {
+        self.borders
+            .lock()
+            .unwrap()
+            .push((window_id.to_string(), color.to_string()));
         Ok(())
     }
 }
@@ -162,9 +167,11 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
 
     let reloads = Arc::new(AtomicUsize::new(0));
     let tiling_modes = Arc::new(Mutex::new(Vec::new()));
+    let borders = Arc::new(Mutex::new(Vec::new()));
     let backend: Arc<dyn DesktopBackend> = Arc::new(RecordingCosmicBackend {
         reloads: Arc::clone(&reloads),
         tiling_modes: Arc::clone(&tiling_modes),
+        borders: Arc::clone(&borders),
     });
 
     let registry = SandboxRegistry::new();
@@ -190,6 +197,7 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     let guest_host_header = format!("host.containers.internal:{}", addr.port());
 
     let control_state = Arc::new(ControlState {
+        backend: Arc::clone(&backend),
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
@@ -214,8 +222,12 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
         &control_sock,
         &ControlRequest::RegisterSandbox {
             instance_id: "sandbox-e2e-42".into(),
-            workspace: "/home/dev/project".into(),
+            kind: SandboxKind::Agent,
+            app_id: None,
+            workspace: Some("/home/dev/project".into()),
             image: "ghcr.io/chinstrap-os/agent:e2e".into(),
+            container_name: Some("chinstrap-agent-sandbox-e2e-42".into()),
+            pid: Some(99999),
         },
     )
     .await
@@ -460,6 +472,207 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     )
     .await;
     assert_eq!(revoked.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    ct.cancel();
+    let _ = control_task.await;
+    let _ = mcp_task.await;
+}
+
+#[tokio::test]
+async fn kill_sandbox_revokes_token_and_set_border_delegates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config_dir = tmp.path().join("config");
+    let history_dir = tmp.path().join("history.git");
+    let control_sock = tmp.path().join("run").join("control.sock");
+    std::fs::create_dir_all(&config_dir).unwrap();
+
+    let borders = Arc::new(Mutex::new(Vec::new()));
+    let backend: Arc<dyn DesktopBackend> = Arc::new(RecordingCosmicBackend {
+        reloads: Arc::new(AtomicUsize::new(0)),
+        tiling_modes: Arc::new(Mutex::new(Vec::new())),
+        borders: Arc::clone(&borders),
+    });
+
+    let registry = SandboxRegistry::new();
+    let approval_queue = ApprovalQueue::new();
+    let approval_gate: Arc<dyn chinstrap_agentd::approval::ApprovalGate> =
+        Arc::new(MockApprovalGate::approve_all());
+    let config_tx = Arc::new(ConfigTxManager::new(config_dir, history_dir));
+
+    let ct = CancellationToken::new();
+    let (addr, mcp_fut) = bind_mcp_server(
+        "127.0.0.1:0".parse().unwrap(),
+        registry.clone(),
+        Arc::clone(&backend),
+        config_tx,
+        approval_gate,
+        vec![],
+        ct.clone(),
+    )
+    .await
+    .unwrap();
+    let mcp_url = format!("http://{addr}/mcp");
+    let host_header = format!("127.0.0.1:{}", addr.port());
+
+    let control_state = Arc::new(ControlState {
+        backend,
+        registry,
+        approval_queue,
+        mcp_url: mcp_url.clone(),
+    });
+    let control_sock_srv = control_sock.clone();
+    let control_ct = ct.clone();
+    let control_task = tokio::spawn(async move {
+        serve_control_socket(&control_sock_srv, control_state, control_ct).await
+    });
+    let mcp_task = tokio::spawn(mcp_fut);
+
+    for _ in 0..50 {
+        if control_sock.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(control_sock.exists());
+
+    // Register a GUI sandbox without a real container or live PID.
+    let bearer_token = match send_control_request(
+        &control_sock,
+        &ControlRequest::RegisterSandbox {
+            instance_id: "gui-kill-test".into(),
+            kind: SandboxKind::Gui,
+            app_id: Some("org.example.Browser".into()),
+            workspace: None,
+            image: "ghcr.io/chinstrap-os/browser:latest".into(),
+            container_name: None,
+            pid: None,
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ControlResponse::Registered { bearer_token, .. } => bearer_token,
+        other => panic!("unexpected register response: {other:?}"),
+    };
+
+    // set_sandbox_border validates color and delegates to backend.
+    match send_control_request(
+        &control_sock,
+        &ControlRequest::SetSandboxBorder {
+            app_id: "org.example.Browser".into(),
+            hex_color: "#ff5500".into(),
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ControlResponse::BorderSet { app_id, hex_color } => {
+            assert_eq!(app_id, "org.example.Browser");
+            assert_eq!(hex_color, "#ff5500");
+        }
+        other => panic!("unexpected border response: {other:?}"),
+    }
+    assert_eq!(
+        *borders.lock().unwrap(),
+        vec![("org.example.Browser".to_string(), "#ff5500".to_string())]
+    );
+
+    match send_control_request(
+        &control_sock,
+        &ControlRequest::SetSandboxBorder {
+            app_id: "org.example.Browser".into(),
+            hex_color: "not-a-color".into(),
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ControlResponse::Error { .. } => {}
+        other => panic!("expected error for invalid hex color, got {other:?}"),
+    }
+
+    // Token initially succeeds on /mcp initialize.
+    let client = reqwest::Client::new();
+    let init_payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "kill-test", "version": "0.1" }
+        }
+    });
+    let init_resp = mcp_post(
+        &client,
+        &mcp_url,
+        &host_header,
+        Some(&bearer_token),
+        None,
+        &init_payload,
+    )
+    .await;
+    assert_eq!(init_resp.status(), reqwest::StatusCode::OK);
+    let session_id = init_resp
+        .headers()
+        .get("mcp-session-id")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    // kill_sandbox returns killed: true and removes sandbox from list_sandboxes.
+    match send_control_request(
+        &control_sock,
+        &ControlRequest::KillSandbox {
+            instance_id: "gui-kill-test".into(),
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ControlResponse::Killed { killed: true } => {}
+        other => panic!("unexpected kill_sandbox response: {other:?}"),
+    }
+
+    // Killing again reports killed: false.
+    match send_control_request(
+        &control_sock,
+        &ControlRequest::KillSandbox {
+            instance_id: "gui-kill-test".into(),
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ControlResponse::Killed { killed: false } => {}
+        other => panic!("unexpected second kill_sandbox response: {other:?}"),
+    }
+
+    match send_control_request(&control_sock, &ControlRequest::ListSandboxes)
+        .await
+        .unwrap()
+    {
+        ControlResponse::Sandboxes { sandboxes } => assert!(sandboxes.is_empty()),
+        other => panic!("unexpected list_sandboxes response: {other:?}"),
+    }
+
+    // Revoked token now returns 401 Unauthorized on /mcp.
+    let after_kill = mcp_post(
+        &client,
+        &mcp_url,
+        &host_header,
+        Some(&bearer_token),
+        Some(&session_id),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "sandbox_info", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(after_kill.status(), reqwest::StatusCode::UNAUTHORIZED);
 
     ct.cancel();
     let _ = control_task.await;
