@@ -1,0 +1,53 @@
+name: Build Chinstrap OS Images
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Daily rebuild to pick up official Fedora 45 security updates
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - cosmic
+          - cosmic-niri
+          - cosmic-sway
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.target }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ghcr.io/chinstrap-os/${{ matrix.target }}:latest
+            ghcr.io/chinstrap-os/${{ matrix.target }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

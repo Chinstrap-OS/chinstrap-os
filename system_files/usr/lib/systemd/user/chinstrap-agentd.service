@@ -1,0 +1,15 @@
+[Unit]
+Description=Chinstrap OS Desktop & Sandboxed Agent Control-Plane Daemon
+Documentation=https://github.com/Chinstrap-OS/chinstrap-os
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/chinstrap-agentd
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=graphical-session.target

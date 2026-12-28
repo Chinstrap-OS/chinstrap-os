@@ -1,0 +1,10 @@
+# Interactive Anaconda desktop installer configuration for bootc-image-builder.
+# Docs: https://osbuild.org/docs/bootc/
+#
+# No users, passwords, or SSH keys are baked into the ISO. When booted,
+# Anaconda runs interactively so each user configures their own language,
+# keyboard, timezone, disk partitioning (with optional LUKS encryption),
+# and local administrator account.
+
+[customizations.installer.kickstart]
+contents = ""

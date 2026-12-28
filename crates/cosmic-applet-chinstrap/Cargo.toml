@@ -1,0 +1,9 @@
+[package]
+name = "cosmic-applet-chinstrap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Phase 2 libcosmic panel applet stub for Chinstrap OS sandbox and agent status"
+
+[dependencies]

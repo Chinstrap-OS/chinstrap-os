@@ -1,0 +1,79 @@
+name: Build Chinstrap OS ISO & QCOW2
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Chinstrap OS image variant to package
+        required: true
+        type: choice
+        default: cosmic
+        options:
+          - cosmic
+          - cosmic-niri
+          - cosmic-sway
+      image_type:
+        description: Output artifact type (interactive anaconda-iso or dev qcow2)
+        required: true
+        type: choice
+        default: anaconda-iso
+        options:
+          - anaconda-iso
+          - qcow2
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build-disk-images:
+    name: Package ${{ inputs.variant }} (${{ inputs.image_type }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build interactive Anaconda ISO via bootc-image-builder
+        id: bib-iso
+        if: ${{ inputs.image_type == 'anaconda-iso' }}
+        uses: osbuild/bootc-image-builder-action@v1
+        with:
+          image: ghcr.io/chinstrap-os/${{ inputs.variant }}:latest
+          config-file: config/iso-config.toml
+          types: anaconda-iso
+          rootfs: ext4
+
+      - name: Generate QCOW2 config from QCOW2_SSH_PUBKEY secret
+        if: ${{ inputs.image_type == 'qcow2' }}
+        env:
+          QCOW2_SSH_PUBKEY: ${{ secrets.QCOW2_SSH_PUBKEY }}
+        run: |
+          if [ -z "$QCOW2_SSH_PUBKEY" ]; then
+            echo "::error::Secret QCOW2_SSH_PUBKEY is required when image_type is qcow2 so the VM image has a login account. Add your SSH public key under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          cat > /tmp/qcow2-config.toml <<EOF
+          [[customizations.user]]
+          name = "chinstrap"
+          description = "Chinstrap OS Developer"
+          groups = ["wheel"]
+          key = "${QCOW2_SSH_PUBKEY}"
+          EOF
+
+      - name: Build QCOW2 via bootc-image-builder
+        id: bib-qcow2
+        if: ${{ inputs.image_type == 'qcow2' }}
+        uses: osbuild/bootc-image-builder-action@v1
+        with:
+          image: ghcr.io/chinstrap-os/${{ inputs.variant }}:latest
+          config-file: /tmp/qcow2-config.toml
+          types: qcow2
+          rootfs: ext4
+
+      - name: Upload ${{ inputs.image_type }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chinstrap-os-${{ inputs.variant }}-${{ inputs.image_type }}
+          path: ${{ steps.bib-iso.outputs.output-directory || steps.bib-qcow2.outputs.output-directory }}
+          retention-days: 14

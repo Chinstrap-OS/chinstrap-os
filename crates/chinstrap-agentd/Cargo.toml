@@ -1,0 +1,21 @@
+[package]
+name = "chinstrap-agentd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Chinstrap OS desktop control-plane daemon exposing JSON-RPC/MCP over Unix socket"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+kdl.workspace = true
+tempfile.workspace = true
