@@ -28,21 +28,37 @@ permissions:
 jobs:
   build-disk-images:
     name: Package ${{ inputs.variant }} (${{ inputs.image_type }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Get runner UID/GID
+        id: runner-info
+        run: echo "uid_gid=$(id -u):$(id -g)" >> "$GITHUB_OUTPUT"
+
       - name: Build interactive Anaconda ISO via bootc-image-builder
         id: bib-iso
         if: ${{ inputs.image_type == 'anaconda-iso' }}
-        uses: osbuild/bootc-image-builder-action@v1
+        uses: osbuild/bootc-image-builder-action@main
         with:
           image: ghcr.io/chinstrap-os/${{ inputs.variant }}:latest
-          config-file: config/iso-config.toml
+          config-file: ./config/iso-config.toml
+          chown: ${{ steps.runner-info.outputs.uid_gid }}
           types: anaconda-iso
           rootfs: ext4
+          additional-args: --use-librepo=True
 
       - name: Generate QCOW2 config from QCOW2_SSH_PUBKEY secret
         if: ${{ inputs.image_type == 'qcow2' }}
@@ -64,12 +80,14 @@ jobs:
       - name: Build QCOW2 via bootc-image-builder
         id: bib-qcow2
         if: ${{ inputs.image_type == 'qcow2' }}
-        uses: osbuild/bootc-image-builder-action@v1
+        uses: osbuild/bootc-image-builder-action@main
         with:
           image: ghcr.io/chinstrap-os/${{ inputs.variant }}:latest
           config-file: /tmp/qcow2-config.toml
+          chown: ${{ steps.runner-info.outputs.uid_gid }}
           types: qcow2
           rootfs: ext4
+          additional-args: --use-librepo=True
 
       - name: Upload ${{ inputs.image_type }} artifact
         uses: actions/upload-artifact@v4
