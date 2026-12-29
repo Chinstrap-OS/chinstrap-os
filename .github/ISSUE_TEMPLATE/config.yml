@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Chinstrap OS Documentation & Architecture
+    url: https://github.com/Chinstrap-OS/chinstrap-os#readme
+    about: Review image variants, bootc switch commands, signing setup, and troubleshooting.

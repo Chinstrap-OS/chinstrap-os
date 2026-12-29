@@ -304,11 +304,15 @@ impl ConfigTxManager {
             .prefix("chinstrap-stage-")
             .suffix(suffix)
             .tempfile()
-            .map_err(|err| ConfigTxError::Internal(anyhow::anyhow!("failed to create staging file: {err}")))?;
+            .map_err(|err| {
+                ConfigTxError::Internal(anyhow::anyhow!("failed to create staging file: {err}"))
+            })?;
         staged
             .write_all(patched.as_bytes())
             .and_then(|()| staged.flush())
-            .map_err(|err| ConfigTxError::Internal(anyhow::anyhow!("failed to write staging file: {err}")))?;
+            .map_err(|err| {
+                ConfigTxError::Internal(anyhow::anyhow!("failed to write staging file: {err}"))
+            })?;
 
         // 3. Validate staged file with backend parser before prompting user.
         let validation = backend.validate_config(staged.path()).await?;
@@ -519,7 +523,10 @@ impl ConfigTxManager {
     }
 
     async fn rev_parse_head(&self) -> Result<Option<String>> {
-        let output = self.git_command(&["rev-parse", "--verify", "HEAD"]).output().await?;
+        let output = self
+            .git_command(&["rev-parse", "--verify", "HEAD"])
+            .output()
+            .await?;
         if output.status.success() {
             Ok(Some(
                 String::from_utf8_lossy(&output.stdout).trim().to_string(),
@@ -578,9 +585,8 @@ async fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<()> {
     let data = bytes.to_vec();
 
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut tmp = tempfile::NamedTempFile::new_in(&parent_buf).with_context(|| {
-            format!("failed to create temp file in {}", parent_buf.display())
-        })?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&parent_buf)
+            .with_context(|| format!("failed to create temp file in {}", parent_buf.display()))?;
         tmp.write_all(&data)?;
         tmp.as_file().sync_all()?;
         if let Some(perms) = existing_perms {
@@ -747,7 +753,10 @@ mod tests {
             gate.recorded_requests().is_empty(),
             "approval gate must not be prompted when validation fails"
         );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "(enabled: false)\n");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "(enabled: false)\n"
+        );
         assert_eq!(reloads.load(Ordering::SeqCst), 0);
     }
 
@@ -787,7 +796,10 @@ mod tests {
 
         assert!(matches!(res, Err(ConfigTxError::ApprovalDenied(_))));
         assert_eq!(gate.recorded_requests().len(), 1);
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "(enabled: false)\n");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "(enabled: false)\n"
+        );
         assert_eq!(reloads.load(Ordering::SeqCst), 0);
     }
 
@@ -832,7 +844,10 @@ mod tests {
         assert_eq!(applied.status, "applied");
         assert!(applied.reloaded);
         assert!(applied.pre_commit.is_some());
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "(enabled: true)\n");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "(enabled: true)\n"
+        );
         assert_eq!(reloads.load(Ordering::SeqCst), 1);
         assert!(!cfg.join(".git").exists(), "must use separate bare git dir");
         assert!(git.exists());
@@ -844,18 +859,30 @@ mod tests {
             .output()
             .unwrap();
         let msg = String::from_utf8_lossy(&log_out.stdout);
-        assert!(msg.contains("inst-test-001"), "missing instance_id in: {msg}");
+        assert!(
+            msg.contains("inst-test-001"),
+            "missing instance_id in: {msg}"
+        );
         assert!(
             msg.contains("Enable opt-in auto-tiling"),
             "missing summary in: {msg}"
         );
 
         // Rollback 1 step restores original content and triggers reload.
-        let rolled = tx.rollback(&backend, 1).await.expect("rollback should succeed");
+        let rolled = tx
+            .rollback(&backend, 1)
+            .await
+            .expect("rollback should succeed");
         assert_eq!(rolled.steps, 1);
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "(enabled: false)\n");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "(enabled: false)\n"
+        );
         assert_eq!(reloads.load(Ordering::SeqCst), 2);
-        assert_eq!(std::fs::read_to_string(&unrelated).unwrap(), "leave me alone\n");
+        assert_eq!(
+            std::fs::read_to_string(&unrelated).unwrap(),
+            "leave me alone\n"
+        );
     }
 
     #[test]

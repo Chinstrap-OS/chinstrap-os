@@ -28,7 +28,12 @@ pub fn format_waybar_status(
 
     let total_blocked: u64 = sandboxes.iter().map(|s| s.blocked_egress_count).sum();
     let text = match (!approvals.is_empty(), total_blocked > 0) {
-        (true, true) => format!("🛡 {} !{} ⛔{}", sandboxes.len(), approvals.len(), total_blocked),
+        (true, true) => format!(
+            "🛡 {} !{} ⛔{}",
+            sandboxes.len(),
+            approvals.len(),
+            total_blocked
+        ),
         (true, false) => format!("🛡 {} !{}", sandboxes.len(), approvals.len()),
         (false, true) => format!("🛡 {} ⛔{}", sandboxes.len(), total_blocked),
         (false, false) => format!("🛡 {}", sandboxes.len()),
@@ -51,7 +56,10 @@ pub fn format_waybar_status(
                 (None, n) => format!(" [blocked:{n}]"),
             };
             if let Some(app_id) = sb.app_id.as_deref() {
-                lines.push(format!("[{}] {} ({app_id}) — {ws}{egress_note}", sb.kind, sb.image));
+                lines.push(format!(
+                    "[{}] {} ({app_id}) — {ws}{egress_note}",
+                    sb.kind, sb.image
+                ));
             } else {
                 lines.push(format!("[{}] {} — {ws}{egress_note}", sb.kind, sb.image));
             }
@@ -85,10 +93,7 @@ pub fn format_waybar_offline(reason: &str) -> WaybarOutput {
 }
 
 /// Format a human-readable status table of active sandboxes and pending approvals.
-pub fn format_human_status(
-    sandboxes: &[SandboxContext],
-    approvals: &[ApprovalRequest],
-) -> String {
+pub fn format_human_status(sandboxes: &[SandboxContext], approvals: &[ApprovalRequest]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Active sandboxes: {}", sandboxes.len());
     if sandboxes.is_empty() {
@@ -201,9 +206,9 @@ mod tests {
         assert!(out
             .tooltip
             .contains("[agent] ghcr.io/chinstrap-os/agent:latest — /home/dev/repo [egress:dev-default, blocked:3]"));
-        assert!(out
-            .tooltip
-            .contains("[gui] ghcr.io/chinstrap-os/editor:latest (org.example.Editor) — no workspace"));
+        assert!(out.tooltip.contains(
+            "[gui] ghcr.io/chinstrap-os/editor:latest (org.example.Editor) — no workspace"
+        ));
 
         let json_line = serde_json::to_string(&out).unwrap();
         assert!(!json_line.contains('\n'));

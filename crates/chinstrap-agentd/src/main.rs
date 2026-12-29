@@ -32,11 +32,21 @@ struct Cli {
     control_socket: Option<PathBuf>,
 
     /// Loopback TCP bind address for the rmcp Streamable HTTP server.
-    #[arg(long, global = true, env = "CHINSTRAP_MCP_BIND", default_value = "127.0.0.1:5200")]
+    #[arg(
+        long,
+        global = true,
+        env = "CHINSTRAP_MCP_BIND",
+        default_value = "127.0.0.1:5200"
+    )]
     mcp_bind: SocketAddr,
 
     /// Loopback TCP bind address for the host-enforced HTTP/CONNECT egress allowlist proxy.
-    #[arg(long, global = true, env = "CHINSTRAP_EGRESS_BIND", default_value = "127.0.0.1:5201")]
+    #[arg(
+        long,
+        global = true,
+        env = "CHINSTRAP_EGRESS_BIND",
+        default_value = "127.0.0.1:5201"
+    )]
     egress_bind: SocketAddr,
 
     /// Upstream base URL for the local RamaLama OpenAI-compatible router server.
@@ -49,7 +59,12 @@ struct Cli {
     llm_upstream: String,
 
     /// Default agent profile used when launching crash triage microVMs.
-    #[arg(long, global = true, env = "CHINSTRAP_TRIAGE_PROFILE", default_value = "default")]
+    #[arg(
+        long,
+        global = true,
+        env = "CHINSTRAP_TRIAGE_PROFILE",
+        default_value = "default"
+    )]
     triage_profile: String,
 
     /// Configuration root directory (defaults to $XDG_CONFIG_HOME or ~/.config).
@@ -174,8 +189,12 @@ async fn run_daemon(
     let registry = SandboxRegistry::new();
     let approval_queue = ApprovalQueue::new();
     let approval_gate = Arc::new(HostDialogGate::new(approval_queue.clone()));
-    let config_tx = Arc::new(ConfigTxManager::new(config_dir.clone(), history_dir.clone()));
-    let egress_config = EgressConfig::load(Some(&config_dir), Path::new(DEFAULT_SYSTEM_EGRESS_CONFIG));
+    let config_tx = Arc::new(ConfigTxManager::new(
+        config_dir.clone(),
+        history_dir.clone(),
+    ));
+    let egress_config =
+        EgressConfig::load(Some(&config_dir), Path::new(DEFAULT_SYSTEM_EGRESS_CONFIG));
     let crashes_dir = resolve_crashes_dir();
 
     let extra_allowed_hosts: Vec<String> = std::env::var("CHINSTRAP_MCP_ALLOWED_HOSTS")

@@ -6,13 +6,16 @@ sandboxed AI agent control plane.
 
 ## Architecture
 
-- **100% official Fedora 45 repositories** (`quay.io/fedora/fedora-bootc:45`) — zero third-party COPRs.
-- **Three `bootc` targets** from a single multi-stage [`Containerfile`](Containerfile):
+- **100% official Fedora 45 repositories** (`quay.io/fedora/fedora-bootc:45`) for base targets — zero third-party COPRs. Only opt-in `-nvidia` targets pull pre-built `nvidia-open` kmods from `ghcr.io/ublue-os/akmods-nvidia-open` and `nvidia-container-toolkit` (without adding `nvidia-drm.modeset=1` to kernel args).
+- **Five `bootc` targets** from a single multi-stage [`Containerfile`](Containerfile):
   - `cosmic` *(default)* — COSMIC desktop with built-in opt-in auto-tiling (`@cosmic-desktop-environment`, `cosmic-greeter`).
   - `cosmic-niri` — Layered on `cosmic`; adds Niri, `xwayland-satellite`, Waybar, Mako, Fuzzel, Swaybg/lock/idle, and `niri-portals.conf` (`default=gtk;gnome`).
   - `cosmic-sway` — Layered on `cosmic`; adds Sway, Waybar, Mako, Fuzzel, Swaybg/lock/idle, and `sway-portals.conf` (`default=gtk;wlr`).
+  - `cosmic-nvidia` — Layered on `cosmic`; adds pre-built `nvidia-open` kmods, `nvidia-container-toolkit`, `chinstrap-nvidia-cdi.service`, and `chinstrap-enroll-mok`.
+  - `cosmic-sway-nvidia` — Layered on `cosmic-sway`; adds the same pre-built `nvidia-open` kmod + CDI stack.
 - **Workspace crates (`crates/`)**:
   - `chinstrap-agentd`: User-session JSON-RPC / MCP control-plane daemon with `CosmicBackend` (RON validation), `NiriBackend` (`niri validate -c`), `SwayBackend` (`sway -C -c`), Git-backed `~/.config` snapshots, and an approval-gate hook for `desktop.propose_config_diff`. Includes a Phase 2 `AF_VSOCK` stub.
+  - `chinstrap-init`: First-boot onboarding wizard initializing `~/.local/share/chinstrap/config-history.git`, configuring `~/.config/chinstrap/{agents,egress}.toml`, optionally pulling a starter GGUF model with `ramalama`, and running a non-destructive 4-point self-test (`--non-interactive` supported).
   - `chinstrap-run`: Launcher CLI for `crun-krun` agent microVMs (`/workspace:rw`, `/usr/share/chinstrap/skills:ro`, isolated networking, no host `$HOME`/`~/.ssh`/`~/.aws`) and hardware-tiered GUI sandboxes (`muvm` + `virtio-gpu` on AMD/Intel; rootless Podman + NVIDIA CDI fallback when `/dev/nvidia0` exists).
   - `cosmic-applet-chinstrap`: Phase 2 `libcosmic` panel applet stub.
 - **Read-only agent skills**: Installed at `/usr/share/chinstrap/skills/`.
@@ -28,9 +31,76 @@ sudo bootc switch ghcr.io/chinstrap-os/cosmic-niri:latest
 
 # COSMIC + Sway
 sudo bootc switch ghcr.io/chinstrap-os/cosmic-sway:latest
+
+# COSMIC + NVIDIA open kmods & CDI
+sudo bootc switch ghcr.io/chinstrap-os/cosmic-nvidia:latest
+
+# COSMIC + Sway + NVIDIA open kmods & CDI
+sudo bootc switch ghcr.io/chinstrap-os/cosmic-sway-nvidia:latest
 ```
 
 Reboot after switching to boot into the new deployment.
+
+On Secure Boot systems running `-nvidia` variants, enroll the pre-built `akmods-nvidia-open` MOK certificate after booting into the image:
+
+```sh
+chinstrap-enroll-mok
+```
+
+Then reboot and complete the blue MokManager prompt (`Enroll MOK -> Continue -> Yes -> enter password -> Reboot`).
+
+## First-Boot Onboarding (`chinstrap-init`)
+
+Run the onboarding wizard once after first login:
+
+```sh
+chinstrap-init
+```
+
+It will:
+1. Initialize `~/.local/share/chinstrap/config-history.git` with a clean baseline commit of `~/.config/{cosmic,niri,sway}`.
+2. Write your default coding agent (`claude`, `codex`, `agy`, `opencode`, `local`) and egress profile (`dev-default` or `offline`) to `~/.config/chinstrap/{agents,egress}.toml`.
+3. Optionally pull a starter local GGUF model via `ramalama pull` and enable `chinstrap-llm.service`.
+4. Run a non-destructive 4-point self-test (`chinstrap-agentd` socket, `podman --runtime=krun`, `wp_security_context_v1`, and `bootc status`).
+
+For automated testing or scripted provisioning:
+
+```sh
+chinstrap-init --non-interactive --agent claude --egress dev-default
+```
+
+## Image Signing & Verification (Cosign)
+
+CI signs pushed image digests on GHCR using legacy Sigstore attachment flags (`--new-bundle-format=false --use-signing-config=false --registry-referrers-mode=legacy`) so `containers/image` (`bootc upgrade`) reliably discovers `.sig` attachments. Signature verification is scoped exclusively to `ghcr.io/chinstrap-os` in `/etc/containers/policy.json`, leaving local `containers-storage` dev builds unaffected.
+
+`system_files/etc/pki/containers/chinstrap-os.pub` ships as a placeholder until you generate your real signing key pair:
+
+```sh
+# 1. Generate Cosign key pair locally (creates cosign.key and cosign.pub)
+cosign generate-key-pair
+
+# 2. Replace the placeholder public key in the repo
+cp cosign.pub system_files/etc/pki/containers/chinstrap-os.pub
+
+# 3. Upload cosign.key to GitHub Actions secrets (Settings -> Secrets -> Actions)
+gh secret set COSIGN_PRIVATE_KEY --repo Chinstrap-OS/chinstrap-os < cosign.key
+# Optional, if you set a passphrase during key generation:
+gh secret set COSIGN_PASSWORD --repo Chinstrap-OS/chinstrap-os
+```
+
+If `COSIGN_PRIVATE_KEY` is not yet set, `.github/workflows/build-images.yml` skips signing gracefully with a notice. Never commit `cosign.key` to git.
+
+## Seeding Phase 6 Roadmap Issues
+
+After reviewing `.github/ISSUE_TEMPLATE/` and `scripts/seed-roadmap-issues.sh`, seed labels and Phase 6 roadmap issues idempotently with:
+
+```sh
+# Preview actions first
+./scripts/seed-roadmap-issues.sh --dry-run
+
+# Create labels and issues on GitHub
+./scripts/seed-roadmap-issues.sh
+```
 
 ## Local Installer ISO & VM Testing (QEMU/KVM)
 

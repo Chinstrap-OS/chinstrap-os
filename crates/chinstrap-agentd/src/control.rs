@@ -349,9 +349,12 @@ pub async fn send_control_request(
     socket_path: &Path,
     req: &ControlRequest,
 ) -> Result<ControlResponse> {
-    let stream = UnixStream::connect(socket_path)
-        .await
-        .with_context(|| format!("failed to connect to control socket {}", socket_path.display()))?;
+    let stream = UnixStream::connect(socket_path).await.with_context(|| {
+        format!(
+            "failed to connect to control socket {}",
+            socket_path.display()
+        )
+    })?;
     let (reader, mut writer) = stream.into_split();
     let encoded = serde_json::to_string(req)?;
     writer.write_all(encoded.as_bytes()).await?;

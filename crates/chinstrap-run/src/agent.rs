@@ -155,7 +155,9 @@ pub fn rewrite_mcp_url_for_guest(mcp_url: &str, mcp_host: &str) -> Result<String
 
     let is_loopback = matches!(host_part, "127.0.0.1" | "localhost" | "::1");
     if is_loopback {
-        Ok(format!("{scheme}://{formatted_host}{port_part}{path_and_query}"))
+        Ok(format!(
+            "{scheme}://{formatted_host}{port_part}{path_and_query}"
+        ))
     } else {
         Ok(mcp_url.to_string())
     }
@@ -400,7 +402,9 @@ mod tests {
         assert!(spec
             .args
             .contains(&"--network=pasta:--map-host-loopback,169.254.1.2".to_string()));
-        assert!(spec.args.contains(&"/home/dev/proj:/workspace:rw,Z".to_string()));
+        assert!(spec
+            .args
+            .contains(&"/home/dev/proj:/workspace:rw,Z".to_string()));
         assert!(spec
             .args
             .contains(&"/usr/share/chinstrap/skills:/usr/share/chinstrap/skills:ro".to_string()));
@@ -410,19 +414,19 @@ mod tests {
         assert!(spec
             .args
             .contains(&"CHINSTRAP_MCP_URL=http://host.containers.internal:5200/mcp".to_string()));
-        assert!(spec.args.contains(&"CHINSTRAP_MCP_TOKEN=deadbeef".to_string()));
         assert!(spec
             .args
-            .contains(&"CHINSTRAP_LLM_BASE_URL=http://host.containers.internal:5200/llm/v1".to_string()));
-        assert!(spec
-            .args
-            .contains(&"HTTP_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()));
-        assert!(spec
-            .args
-            .contains(&"HTTPS_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()));
-        assert!(spec
-            .args
-            .contains(&format!("NO_PROXY={DEFAULT_NO_PROXY}")));
+            .contains(&"CHINSTRAP_MCP_TOKEN=deadbeef".to_string()));
+        assert!(spec.args.contains(
+            &"CHINSTRAP_LLM_BASE_URL=http://host.containers.internal:5200/llm/v1".to_string()
+        ));
+        assert!(spec.args.contains(
+            &"HTTP_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()
+        ));
+        assert!(spec.args.contains(
+            &"HTTPS_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()
+        ));
+        assert!(spec.args.contains(&format!("NO_PROXY={DEFAULT_NO_PROXY}")));
         assert!(!spec.args.iter().any(|a| a.starts_with("OPENAI_BASE_URL=")));
         assert!(!spec
             .args
@@ -465,7 +469,9 @@ mod tests {
             &env,
         )
         .unwrap();
-        assert!(spec.args.contains(&"CHINSTRAP_EGRESS_PROFILE=offline".to_string()));
+        assert!(spec
+            .args
+            .contains(&"CHINSTRAP_EGRESS_PROFILE=offline".to_string()));
         assert!(spec
             .args
             .contains(&"OPENAI_BASE_URL=http://host.containers.internal:5200/llm/v1".to_string()));
@@ -488,7 +494,8 @@ mod tests {
         let home = Path::new("/home/dev");
         let rt = Path::new("/run/user/1000");
 
-        let mut crash_args = sample_args(PathBuf::from("/run/user/1000/chinstrap/crashes/123-app-42"));
+        let mut crash_args =
+            sample_args(PathBuf::from("/run/user/1000/chinstrap/crashes/123-app-42"));
         crash_args.workspace_ro = true;
         let spec = build_agent_command(&crash_args, Some(home), Some(rt), 1000, &sample_env())
             .expect("read-only crash bundle should be allowed");
@@ -498,12 +505,16 @@ mod tests {
 
         // Same path read-write must be rejected.
         crash_args.workspace_ro = false;
-        assert!(build_agent_command(&crash_args, Some(home), Some(rt), 1000, &sample_env()).is_err());
+        assert!(
+            build_agent_command(&crash_args, Some(home), Some(rt), 1000, &sample_env()).is_err()
+        );
 
         // Parent crashes dir itself must be rejected even with ro.
         let mut parent_args = sample_args(PathBuf::from("/run/user/1000/chinstrap/crashes"));
         parent_args.workspace_ro = true;
-        assert!(build_agent_command(&parent_args, Some(home), Some(rt), 1000, &sample_env()).is_err());
+        assert!(
+            build_agent_command(&parent_args, Some(home), Some(rt), 1000, &sample_env()).is_err()
+        );
     }
 
     #[test]
@@ -578,8 +589,7 @@ mod tests {
             "http://169.254.1.2:5234/mcp"
         );
         assert_eq!(
-            rewrite_mcp_url_for_guest("http://[::1]:5200/mcp", "host.containers.internal")
-                .unwrap(),
+            rewrite_mcp_url_for_guest("http://[::1]:5200/mcp", "host.containers.internal").unwrap(),
             "http://host.containers.internal:5200/mcp"
         );
         assert_eq!(
@@ -587,8 +597,11 @@ mod tests {
             "http://[fd00::1]:5200/mcp"
         );
         assert_eq!(
-            rewrite_mcp_url_for_guest("http://custom.internal:8080/mcp", "host.containers.internal")
-                .unwrap(),
+            rewrite_mcp_url_for_guest(
+                "http://custom.internal:8080/mcp",
+                "host.containers.internal"
+            )
+            .unwrap(),
             "http://custom.internal:8080/mcp"
         );
     }

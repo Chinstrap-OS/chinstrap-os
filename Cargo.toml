@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/chinstrap-agentd",
+    "crates/chinstrap-init",
     "crates/chinstrap-run",
     "crates/cosmic-applet-chinstrap",
 ]

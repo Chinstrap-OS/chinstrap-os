@@ -24,6 +24,8 @@ jobs:
           - cosmic
           - cosmic-niri
           - cosmic-sway
+          - cosmic-nvidia
+          - cosmic-sway-nvidia
 
     steps:
       - name: Checkout repository
@@ -40,6 +42,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push ${{ matrix.target }} image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -51,3 +54,41 @@ jobs:
             ghcr.io/chinstrap-os/${{ matrix.target }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+      - name: Check Cosign signing configuration
+        id: cosign-check
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+        run: |
+          if [ -n "${COSIGN_PRIVATE_KEY}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::COSIGN_PRIVATE_KEY secret is not configured; skipping Cosign signing for ghcr.io/chinstrap-os/${{ matrix.target }}@${{ steps.build.outputs.digest }}."
+          fi
+
+      - name: Install Cosign
+        if: steps.cosign-check.outputs.configured == 'true'
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v3.0.2'
+
+      - name: Sign ${{ matrix.target }} image digest with Cosign
+        if: steps.cosign-check.outputs.configured == 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [ -z "${DIGEST}" ]; then
+            echo "::error::Build step did not output an image digest for signing."
+            exit 1
+          fi
+          # Legacy sigstore attachment flags are required so containers/image (bootc upgrade)
+          # discovers the .sig attachment on GHCR reliably.
+          cosign sign --yes \
+            --new-bundle-format=false \
+            --use-signing-config=false \
+            --registry-referrers-mode=legacy \
+            --key env://COSIGN_PRIVATE_KEY \
+            "ghcr.io/chinstrap-os/${{ matrix.target }}@${DIGEST}"

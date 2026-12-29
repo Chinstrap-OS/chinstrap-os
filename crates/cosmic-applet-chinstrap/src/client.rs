@@ -144,12 +144,9 @@ pub async fn decide_approval(socket_path: &Path, request_id: &str, approved: boo
 }
 
 async fn send_request(socket_path: &Path, req: &ControlRequest<'_>) -> Result<ControlResponse> {
-    let stream = UnixStream::connect(socket_path).await.with_context(|| {
-        format!(
-            "chinstrap-agentd offline ({})",
-            socket_path.display()
-        )
-    })?;
+    let stream = UnixStream::connect(socket_path)
+        .await
+        .with_context(|| format!("chinstrap-agentd offline ({})", socket_path.display()))?;
     let (reader, mut writer) = stream.into_split();
     let encoded = serde_json::to_string(req)?;
     writer.write_all(encoded.as_bytes()).await?;

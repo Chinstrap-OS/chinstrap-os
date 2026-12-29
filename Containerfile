@@ -1,11 +1,19 @@
 # Chinstrap OS — Multi-stage bootc Containerfile
 #
 # Targets:
-#   - cosmic      (default): COSMIC desktop + built-in opt-in auto-tiling
-#   - cosmic-niri          : COSMIC + Niri scrolling Wayland compositor
-#   - cosmic-sway          : COSMIC + Sway tiling Wayland compositor
+#   - cosmic             (default): COSMIC desktop + built-in opt-in auto-tiling
+#   - cosmic-niri                 : COSMIC + Niri scrolling Wayland compositor
+#   - cosmic-sway                 : COSMIC + Sway tiling Wayland compositor
+#   - cosmic-nvidia               : COSMIC + pre-built nvidia-open kmods + CDI
+#   - cosmic-sway-nvidia          : COSMIC + Sway + pre-built nvidia-open kmods + CDI
 #
-# Constraint: 100% official Fedora 45 repositories. No third-party COPRs.
+# Constraint:
+#   Base targets (`cosmic`, `cosmic-niri`, `cosmic-sway`) use 100% official
+#   Fedora 45 repositories (no third-party COPRs). Only the opt-in `-nvidia`
+#   stages pull pre-built `nvidia-open` kmods from `ghcr.io/ublue-os/akmods-nvidia-open`
+#   and `nvidia-container-toolkit`. Do NOT add `nvidia-drm.modeset=1` to kernel args.
+
+ARG NVIDIA_AKMOD_TAG=longterm-6.18-45-x86_64
 
 # ------------------------------------------------------------------------------
 # Stage 1: Build workspace Rust binaries against Fedora 45 toolchain / glibc
@@ -51,10 +59,17 @@ RUN dnf -y install --setopt=install_weak_deps=False \
 
 # Install Chinstrap control-plane binaries
 COPY --from=rust-builder /build/target/release/chinstrap-agentd /usr/bin/chinstrap-agentd
+COPY --from=rust-builder /build/target/release/chinstrap-init /usr/bin/chinstrap-init
 COPY --from=rust-builder /build/target/release/chinstrap-run /usr/bin/chinstrap-run
 
 # Copy system configuration overlays, portal rules, skel configs, and RO skills
 COPY system_files/ /
+
+# Merge sigstoreSigned trust policy for ghcr.io/chinstrap-os without clobbering Fedora defaults
+COPY scripts/patch-policy.sh /tmp/patch-policy.sh
+RUN chmod +x /tmp/patch-policy.sh \
+    && /tmp/patch-policy.sh /etc/containers/policy.json \
+    && rm -f /tmp/patch-policy.sh
 
 # Enable the user-level agent control-plane daemon globally for graphical sessions
 RUN systemctl --global enable chinstrap-agentd.service
@@ -116,5 +131,39 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         swayidle \
     && dnf clean all \
     && rm -rf /var/cache/dnf
+
+RUN bootc container lint
+
+# ------------------------------------------------------------------------------
+# Stage 5a: Opt-in pre-built NVIDIA open kernel modules (declared after base
+# targets so `podman build --target cosmic|cosmic-niri|cosmic-sway` never pulls it)
+# ------------------------------------------------------------------------------
+FROM ghcr.io/ublue-os/akmods-nvidia-open:${NVIDIA_AKMOD_TAG} AS akmods-nvidia
+
+# ------------------------------------------------------------------------------
+# Stage 5b: COSMIC + NVIDIA open kmods & Container Device Interface (CDI)
+# ------------------------------------------------------------------------------
+FROM cosmic AS cosmic-nvidia
+
+COPY --from=akmods-nvidia / /tmp/akmods-nvidia/
+COPY scripts/install-nvidia.sh /tmp/install-nvidia.sh
+RUN chmod +x /tmp/install-nvidia.sh \
+    && /tmp/install-nvidia.sh /tmp/akmods-nvidia \
+    && rm -f /tmp/install-nvidia.sh \
+    && systemctl enable chinstrap-nvidia-cdi.service
+
+RUN bootc container lint
+
+# ------------------------------------------------------------------------------
+# Stage 5c: COSMIC + Sway + NVIDIA open kmods & Container Device Interface (CDI)
+# ------------------------------------------------------------------------------
+FROM cosmic-sway AS cosmic-sway-nvidia
+
+COPY --from=akmods-nvidia / /tmp/akmods-nvidia/
+COPY scripts/install-nvidia.sh /tmp/install-nvidia.sh
+RUN chmod +x /tmp/install-nvidia.sh \
+    && /tmp/install-nvidia.sh /tmp/akmods-nvidia \
+    && rm -f /tmp/install-nvidia.sh \
+    && systemctl enable chinstrap-nvidia-cdi.service
 
 RUN bootc container lint

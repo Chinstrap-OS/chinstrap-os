@@ -1,7 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use chinstrap_agentd::approval::{ApprovalQueue, MockApprovalGate};
-use chinstrap_agentd::backend::{CosmicBackend, DesktopBackend, TilingMode, ValidationResult, WindowInfo};
+use chinstrap_agentd::backend::{
+    CosmicBackend, DesktopBackend, TilingMode, ValidationResult, WindowInfo,
+};
 use chinstrap_agentd::config_tx::ConfigTxManager;
 use chinstrap_agentd::control::{
     send_control_request, serve_control_socket, ControlRequest, ControlResponse, ControlState,
@@ -179,7 +181,10 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     let approval_gate = Arc::new(MockApprovalGate::approve_all());
     let approval_gate_trait: Arc<dyn chinstrap_agentd::approval::ApprovalGate> =
         approval_gate.clone();
-    let config_tx = Arc::new(ConfigTxManager::new(config_dir.clone(), history_dir.clone()));
+    let config_tx = Arc::new(ConfigTxManager::new(
+        config_dir.clone(),
+        history_dir.clone(),
+    ));
 
     let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream_addr = upstream_listener.local_addr().unwrap();
@@ -221,8 +226,9 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     });
     let control_sock_srv = control_sock.clone();
     let control_ct = ct.clone();
-    let control_task =
-        tokio::spawn(async move { serve_control_socket(&control_sock_srv, control_state, control_ct).await });
+    let control_task = tokio::spawn(async move {
+        serve_control_socket(&control_sock_srv, control_state, control_ct).await
+    });
     let mcp_task = tokio::spawn(mcp_fut);
 
     // Wait briefly for control socket to bind.
@@ -291,7 +297,15 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     });
 
     // 2. Reject missing & invalid bearer tokens with 401.
-    let unauth = mcp_post(&client, &mcp_url, &guest_host_header, None, None, &init_payload).await;
+    let unauth = mcp_post(
+        &client,
+        &mcp_url,
+        &guest_host_header,
+        None,
+        None,
+        &init_payload,
+    )
+    .await;
     assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
 
     let bad_tok = mcp_post(
@@ -392,9 +406,7 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     assert_eq!(backend_res["content"][0]["text"], "cosmic");
 
     // desktop_list_windows
-    let windows_res = mcp
-        .call_tool(4, "desktop_list_windows", json!({}))
-        .await;
+    let windows_res = mcp.call_tool(4, "desktop_list_windows", json!({})).await;
     assert_eq!(windows_res["isError"], false);
     let windows_json: Value =
         serde_json::from_str(windows_res["content"][0]["text"].as_str().unwrap()).unwrap();

@@ -24,7 +24,11 @@ impl DesktopBackend for NiriBackend {
     }
 
     async fn set_tiling_mode(&self, mode: TilingMode) -> Result<()> {
-        info!(backend = "niri", ?mode, "set_tiling_mode requested (Phase 2 stub)");
+        info!(
+            backend = "niri",
+            ?mode,
+            "set_tiling_mode requested (Phase 2 stub)"
+        );
         Ok(())
     }
 
@@ -54,7 +58,10 @@ impl DesktopBackend for NiriBackend {
     }
 
     async fn reload(&self) -> Result<()> {
-        info!(backend = "niri", "reload requested (niri auto-reloads on file write)");
+        info!(
+            backend = "niri",
+            "reload requested (niri auto-reloads on file write)"
+        );
         Ok(())
     }
 

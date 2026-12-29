@@ -1,0 +1,36 @@
+name: Feature Request
+description: Propose an enhancement or new capability for Chinstrap OS.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - ui (COSMIC / Niri / Sway / Dynamic Island)
+        - agents (chinstrap-run / chinstrap-agentd / agent images)
+        - packaging (bootc / Flatpak / mise / toolboxes)
+        - security (cosign / egress / wp_security_context_v1 / MOK)
+        - ci (GitHub Actions / ISO / QCOW2)
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow friction or gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the design, CLI/UX, or configuration format you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Fedora 45 / Zero-COPR & Compatibility Notes
+      description: Does this keep base targets 100% on official Fedora 45 repos and preserve unsigned local dev builds?

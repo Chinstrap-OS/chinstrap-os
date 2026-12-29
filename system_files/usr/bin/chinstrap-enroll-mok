@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Helper to enroll pre-built akmods-nvidia-open MOK certificate(s) for Secure Boot.
+set -euo pipefail
+
+CERT_DIR="/etc/pki/akmods/certs"
+DRY_RUN=false
+
+usage() {
+    cat <<'EOF'
+Usage: chinstrap-enroll-mok [--dry-run] [--help]
+
+Enrolls the Chinstrap OS NVIDIA akmods Machine Owner Key (MOK) certificate(s)
+from /etc/pki/akmods/certs/*.der so Secure Boot allows loading the pre-built
+nvidia-open kernel modules.
+
+Options:
+  --dry-run   Print the mokutil command without executing it
+  -h, --help  Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run)
+            DRY_RUN=true
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if ! command -v mokutil >/dev/null 2>&1; then
+    echo "error: mokutil is not installed. Are you running a Chinstrap OS -nvidia image?" >&2
+    exit 1
+fi
+
+shopt -s nullglob
+certs=("${CERT_DIR}"/*.der)
+shopt -u nullglob
+
+if [[ ${#certs[@]} -eq 0 ]]; then
+    echo "error: no MOK .der certificates found in ${CERT_DIR}" >&2
+    echo "Ensure you are booted into cosmic-nvidia or cosmic-sway-nvidia." >&2
+    exit 1
+fi
+
+cat <<EOF
+Chinstrap OS — Secure Boot MOK Enrollment
+=========================================
+
+Certificates to import:
+EOF
+for cert in "${certs[@]}"; do
+    echo "  - ${cert}"
+done
+
+cat <<'EOF'
+
+Next steps after running mokutil:
+  1. Choose a short one-time enrollment password when prompted by mokutil.
+  2. Reboot your machine.
+  3. On the blue MokManager screen:
+       Enroll MOK -> Continue -> Yes -> enter the password -> Reboot.
+  4. Verify the modules loaded after boot with:
+       lsmod | grep nvidia
+EOF
+
+if [[ "${DRY_RUN}" == true ]]; then
+    echo ""
+    echo "[dry-run] sudo mokutil --import ${certs[*]}"
+    exit 0
+fi
+
+echo ""
+exec sudo mokutil --import "${certs[@]}"

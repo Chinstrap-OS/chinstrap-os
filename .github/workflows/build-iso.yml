@@ -12,6 +12,8 @@ on:
           - cosmic
           - cosmic-niri
           - cosmic-sway
+          - cosmic-nvidia
+          - cosmic-sway-nvidia
       image_type:
         description: Output artifact type (interactive anaconda-iso or dev qcow2)
         required: true
