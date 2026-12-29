@@ -24,12 +24,15 @@ pub struct RegisterSandboxParams<'a> {
     pub image: &'a str,
     pub container_name: Option<&'a str>,
     pub pid: Option<u32>,
+    pub egress_profile: Option<&'a str>,
 }
 
-/// Credentials and endpoint returned by `register_sandbox`.
+/// Credentials and endpoints returned by `register_sandbox`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredSandbox {
     pub mcp_url: String,
+    pub llm_base_url: Option<String>,
+    pub egress_proxy_url: Option<String>,
     pub bearer_token: String,
 }
 
@@ -48,6 +51,8 @@ enum ControlRequest<'a> {
         container_name: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pid: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        egress_profile: Option<&'a str>,
     },
     UnregisterSandbox {
         instance_id: &'a str,
@@ -63,6 +68,10 @@ enum ControlRequest<'a> {
 enum ControlResponse {
     Registered {
         mcp_url: String,
+        #[serde(default)]
+        llm_base_url: Option<String>,
+        #[serde(default)]
+        egress_proxy_url: Option<String>,
         bearer_token: String,
     },
     Unregistered {
@@ -104,6 +113,7 @@ pub async fn register_sandbox(
             image: params.image,
             container_name: params.container_name,
             pid: params.pid,
+            egress_profile: params.egress_profile,
         },
     )
     .await?;
@@ -111,9 +121,13 @@ pub async fn register_sandbox(
     match resp {
         ControlResponse::Registered {
             mcp_url,
+            llm_base_url,
+            egress_proxy_url,
             bearer_token,
         } => Ok(RegisteredSandbox {
             mcp_url,
+            llm_base_url,
+            egress_proxy_url,
             bearer_token,
         }),
         ControlResponse::Error { message } => bail!("register_sandbox failed: {message}"),
@@ -200,6 +214,8 @@ mod tests {
                         serde_json::json!({
                             "status": "registered",
                             "mcp_url": "http://127.0.0.1:5200/mcp",
+                            "llm_base_url": "http://127.0.0.1:5200/llm/v1",
+                            "egress_proxy_url": "http://127.0.0.1:5201",
                             "bearer_token": "abc123"
                         })
                     }
@@ -239,11 +255,20 @@ mod tests {
                 image: "img:latest",
                 container_name: Some("chinstrap-gui-uuid-1"),
                 pid: Some(1234),
+                egress_profile: Some("dev-default"),
             },
         )
         .await
         .unwrap();
         assert_eq!(reg.mcp_url, "http://127.0.0.1:5200/mcp");
+        assert_eq!(
+            reg.llm_base_url.as_deref(),
+            Some("http://127.0.0.1:5200/llm/v1")
+        );
+        assert_eq!(
+            reg.egress_proxy_url.as_deref(),
+            Some("http://127.0.0.1:5201")
+        );
         assert_eq!(reg.bearer_token, "abc123");
 
         set_sandbox_border(&sock, "org.example.Editor", "#7fc8ff")

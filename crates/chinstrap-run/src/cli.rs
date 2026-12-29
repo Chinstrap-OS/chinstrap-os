@@ -23,23 +23,43 @@ pub enum Commands {
 
 #[derive(Debug, Clone, Parser)]
 pub struct AgentArgs {
-    /// Host workspace directory mounted read-write at `/workspace`.
+    /// Named agent profile from `~/.config/chinstrap/agents.toml` (defaults to `default`).
+    #[arg(long, default_value = "default")]
+    pub profile: String,
+
+    /// Host workspace directory mounted at `/workspace` (`:rw,Z` or `:ro,Z` with `--workspace-ro`).
     #[arg(long)]
     pub workspace: PathBuf,
 
-    /// Container image to boot inside the microVM.
+    /// Mount `/workspace` read-only (`:ro,Z`). Required for crash-triage bundles.
     #[arg(long)]
-    pub image: String,
+    pub workspace_ro: bool,
 
-    /// Virtual CPUs exposed to the microVM via `krun.cpus`.
-    #[arg(long, default_value_t = 4)]
-    pub cpus: u8,
+    /// Container image override (defaults to the selected profile's `image`).
+    #[arg(long)]
+    pub image: Option<String>,
 
-    /// Memory allocation in MiB exposed to the microVM via `krun.ram_mib`.
-    #[arg(long, default_value_t = 4096)]
-    pub ram_mib: u32,
+    /// Virtual CPUs override exposed to the microVM via `krun.cpus`.
+    #[arg(long)]
+    pub cpus: Option<u8>,
 
-    /// Hostname or IP the guest uses to reach the host MCP HTTP endpoint over `passt`.
+    /// Memory allocation override in MiB exposed to the microVM via `krun.ram_mib`.
+    #[arg(long)]
+    pub ram_mib: Option<u32>,
+
+    /// Egress policy profile override (`dev-default`, `offline`, `permissive`, or custom).
+    #[arg(long)]
+    pub egress: Option<String>,
+
+    /// Shorthand for `--egress offline` (denies all external network egress).
+    #[arg(long)]
+    pub offline: bool,
+
+    /// Expose `OPENAI_BASE_URL` and `OPENAI_API_KEY` pointing at the local RamaLama gateway.
+    #[arg(long)]
+    pub local_llm: bool,
+
+    /// Hostname or IP the guest uses to reach host `chinstrap-agentd` endpoints over `passt`.
     #[arg(
         long,
         env = "CHINSTRAP_MCP_HOST",
@@ -55,7 +75,7 @@ pub struct AgentArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Command and arguments executed inside the microVM.
+    /// Command and arguments override executed inside the microVM.
     #[arg(last = true)]
     pub cmd: Vec<String>,
 }

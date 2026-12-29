@@ -3,6 +3,7 @@
 use crate::approval::ApprovalGate;
 use crate::backend::{DesktopBackend, TilingMode};
 use crate::config_tx::{ConfigTxError, ConfigTxManager};
+use crate::llm_proxy::build_llm_proxy_router;
 use crate::registry::{SandboxContext, SandboxRegistry};
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
@@ -257,13 +258,14 @@ fn unauthorized_response(message: &str) -> Response {
         .into_response()
 }
 
-/// Build the Axum router serving `/mcp` behind bearer-token authentication.
+/// Build the Axum router serving `/mcp` and `/llm/v1/*` behind bearer-token authentication.
 pub fn build_mcp_router(
     registry: SandboxRegistry,
     backend: Arc<dyn DesktopBackend>,
     config_tx: Arc<ConfigTxManager>,
     approval_gate: Arc<dyn ApprovalGate>,
     extra_allowed_hosts: Vec<String>,
+    upstream_llm_url: String,
     ct: CancellationToken,
 ) -> Router {
     let mut allowed_hosts: Vec<String> = DEFAULT_ALLOWED_HOSTS
@@ -292,6 +294,7 @@ pub fn build_mcp_router(
 
     Router::new()
         .route_service("/mcp", service)
+        .nest("/llm/v1", build_llm_proxy_router(upstream_llm_url))
         .layer(middleware::from_fn_with_state(
             registry,
             bearer_auth_middleware,
@@ -299,6 +302,7 @@ pub fn build_mcp_router(
 }
 
 /// Bind the TCP listener on `bind_addr` and return the actual bound address plus the server future.
+#[allow(clippy::too_many_arguments)]
 pub async fn bind_mcp_server(
     bind_addr: SocketAddr,
     registry: SandboxRegistry,
@@ -306,6 +310,7 @@ pub async fn bind_mcp_server(
     config_tx: Arc<ConfigTxManager>,
     approval_gate: Arc<dyn ApprovalGate>,
     extra_allowed_hosts: Vec<String>,
+    upstream_llm_url: String,
     ct: CancellationToken,
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = anyhow::Result<()>> + Send)> {
     let listener = TcpListener::bind(bind_addr).await?;
@@ -316,6 +321,7 @@ pub async fn bind_mcp_server(
         config_tx,
         approval_gate,
         extra_allowed_hosts,
+        upstream_llm_url,
         ct.clone(),
     );
 

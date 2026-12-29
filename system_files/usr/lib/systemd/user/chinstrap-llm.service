@@ -1,0 +1,16 @@
+[Unit]
+Description=Chinstrap OS Local LLM Gateway (RamaLama Router Mode)
+Documentation=https://github.com/Chinstrap-OS/chinstrap-os
+After=network-online.target
+
+[Service]
+Type=simple
+# Router mode: with no model argument, RamaLama automatically mounts locally
+# pulled GGUF models and routes OpenAI-compatible requests by model name.
+# Enable manually with: systemctl --user enable --now chinstrap-llm.service
+ExecStart=/usr/bin/ramalama serve --webui off --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

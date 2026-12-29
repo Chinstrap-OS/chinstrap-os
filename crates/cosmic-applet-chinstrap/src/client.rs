@@ -17,6 +17,10 @@ pub struct SandboxInfo {
     pub image: String,
     #[serde(default)]
     pub workspace: Option<PathBuf>,
+    #[serde(default)]
+    pub egress_profile: Option<String>,
+    #[serde(default)]
+    pub blocked_egress_count: u64,
 }
 
 /// Pending config approval summary received from `control.sock`.

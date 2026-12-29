@@ -647,6 +647,8 @@ mod tests {
             started_at: 0,
             container_name: None,
             pid: None,
+            egress_profile: None,
+            blocked_egress_count: 0,
         }
     }
 

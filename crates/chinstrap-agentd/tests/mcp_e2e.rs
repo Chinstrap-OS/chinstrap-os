@@ -181,6 +181,17 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
         approval_gate.clone();
     let config_tx = Arc::new(ConfigTxManager::new(config_dir.clone(), history_dir.clone()));
 
+    let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let upstream_app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(|| async { axum::Json(json!({"data": [{"id": "mock-local"}]})) }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(upstream_listener, upstream_app).await;
+    });
+    let upstream_llm_url = format!("http://{upstream_addr}");
+
     let ct = CancellationToken::new();
     let (addr, mcp_fut) = bind_mcp_server(
         "127.0.0.1:0".parse().unwrap(),
@@ -189,11 +200,13 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
         Arc::clone(&config_tx),
         approval_gate_trait,
         vec![],
+        upstream_llm_url,
         ct.clone(),
     )
     .await
     .unwrap();
     let mcp_url = format!("http://{addr}/mcp");
+    let llm_base_url = format!("http://{addr}/llm/v1");
     let guest_host_header = format!("host.containers.internal:{}", addr.port());
 
     let control_state = Arc::new(ControlState {
@@ -201,6 +214,10 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
+        llm_base_url: llm_base_url.clone(),
+        egress_proxy_url: Some("http://127.0.0.1:5201".into()),
+        crashes_dir: tmp.path().join("crashes"),
+        triage_profile: "default".into(),
     });
     let control_sock_srv = control_sock.clone();
     let control_ct = ct.clone();
@@ -228,6 +245,7 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
             image: "ghcr.io/chinstrap-os/agent:e2e".into(),
             container_name: Some("chinstrap-agent-sandbox-e2e-42".into()),
             pid: Some(99999),
+            egress_profile: Some("dev-default".into()),
         },
     )
     .await
@@ -235,9 +253,13 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     let bearer_token = match reg_resp {
         ControlResponse::Registered {
             mcp_url: url,
+            llm_base_url: llm_url,
+            egress_proxy_url,
             bearer_token,
         } => {
             assert_eq!(url, mcp_url);
+            assert_eq!(llm_url, llm_base_url);
+            assert_eq!(egress_proxy_url.as_deref(), Some("http://127.0.0.1:5201"));
             assert_eq!(bearer_token.len(), 64);
             bearer_token
         }
@@ -282,6 +304,33 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     )
     .await;
     assert_eq!(bad_tok.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // Verify /llm/v1/* enforces the exact same bearer-token auth middleware.
+    let no_proxy_client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let llm_unauth = no_proxy_client
+        .get(format!("{llm_base_url}/models"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(llm_unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let llm_bad = no_proxy_client
+        .get(format!("{llm_base_url}/models"))
+        .bearer_auth("wrong-token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(llm_bad.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let llm_ok = no_proxy_client
+        .get(format!("{llm_base_url}/models"))
+        .bearer_auth(&bearer_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(llm_ok.status(), reqwest::StatusCode::OK);
+    let llm_body: Value = llm_ok.json().await.unwrap();
+    assert_eq!(llm_body["data"][0]["id"], "mock-local");
 
     // 3. Valid token + host.containers.internal Host header succeeds with 200.
     let init_resp = mcp_post(
@@ -473,6 +522,14 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
     .await;
     assert_eq!(revoked.status(), reqwest::StatusCode::UNAUTHORIZED);
 
+    let llm_revoked = no_proxy_client
+        .get(format!("{llm_base_url}/models"))
+        .bearer_auth(&bearer_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(llm_revoked.status(), reqwest::StatusCode::UNAUTHORIZED);
+
     ct.cancel();
     let _ = control_task.await;
     let _ = mcp_task.await;
@@ -507,11 +564,13 @@ async fn kill_sandbox_revokes_token_and_set_border_delegates() {
         config_tx,
         approval_gate,
         vec![],
+        "http://127.0.0.1:1".into(),
         ct.clone(),
     )
     .await
     .unwrap();
     let mcp_url = format!("http://{addr}/mcp");
+    let llm_base_url = format!("http://{addr}/llm/v1");
     let host_header = format!("127.0.0.1:{}", addr.port());
 
     let control_state = Arc::new(ControlState {
@@ -519,6 +578,10 @@ async fn kill_sandbox_revokes_token_and_set_border_delegates() {
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
+        llm_base_url,
+        egress_proxy_url: None,
+        crashes_dir: tmp.path().join("crashes"),
+        triage_profile: "default".into(),
     });
     let control_sock_srv = control_sock.clone();
     let control_ct = ct.clone();
@@ -546,6 +609,7 @@ async fn kill_sandbox_revokes_token_and_set_border_delegates() {
             image: "ghcr.io/chinstrap-os/browser:latest".into(),
             container_name: None,
             pid: None,
+            egress_profile: None,
         },
     )
     .await

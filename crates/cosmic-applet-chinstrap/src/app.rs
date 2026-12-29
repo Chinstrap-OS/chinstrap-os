@@ -152,11 +152,18 @@ impl cosmic::Application for ChinstrapApplet {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "no workspace".to_string());
 
+                let egress_label = match (sb.egress_profile.as_deref(), sb.blocked_egress_count) {
+                    (Some(prof), 0) => format!(" · egress: {prof}"),
+                    (Some(prof), n) => format!(" · egress: {prof} ({n} blocked)"),
+                    (None, 0) => String::new(),
+                    (None, n) => format!(" · {n} egress blocked"),
+                };
+
                 let info_col = widget::Column::new()
                     .spacing(2)
                     .width(Length::Fill)
                     .push(widget::text::body(format!("[{kind_label}] {}", sb.image)))
-                    .push(widget::text::caption(format!("{short_id} · {ws_line}")));
+                    .push(widget::text::caption(format!("{short_id} · {ws_line}{egress_label}")));
 
                 let kill_btn = widget::button::destructive("Kill")
                     .on_press(Message::KillSandbox(sb.instance_id.clone()));

@@ -47,6 +47,7 @@ hotkey-overlay {
 binds {
     // Core applications
     Mod+Return { spawn "cosmic-term"; }
+    Mod+Shift+A { spawn "/usr/bin/chinstrap-agent-launch"; }
     Mod+D { spawn "fuzzel"; }
     Mod+L { spawn "swaylock" "-f" "-c" "1e1e2e"; }
 

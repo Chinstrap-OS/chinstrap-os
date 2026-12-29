@@ -19,6 +19,7 @@ RUN dnf -y install rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
+COPY system_files/ ./system_files/
 
 RUN cargo build --release --workspace
 
@@ -43,6 +44,8 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         git \
         jq \
         zenity \
+        libnotify \
+        ramalama \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 

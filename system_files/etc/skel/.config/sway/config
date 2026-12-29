@@ -34,6 +34,7 @@ input type:touchpad {
 
 # Core bindings
 bindsym $mod+Return exec $term
+bindsym $mod+Shift+a exec /usr/bin/chinstrap-agent-launch
 bindsym $mod+d exec $menu
 bindsym $mod+q kill
 bindsym $mod+Shift+l exec swaylock -f -c 1e1e2e

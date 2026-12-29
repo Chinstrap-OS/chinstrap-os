@@ -1,0 +1,34 @@
+# Chinstrap OS default agent microVM profiles.
+# Copy to ~/.config/chinstrap/agents.toml to customize or add profiles.
+
+[profiles.default]
+image = "ghcr.io/chinstrap-os/agent-base:latest"
+cmd = ["/bin/sh"]
+egress_profile = "dev-default"
+cpus = 4
+ram_mib = 4096
+local_llm = false
+
+[profiles.claude]
+image = "ghcr.io/chinstrap-os/agent-claude:latest"
+cmd = ["claude"]
+egress_profile = "dev-default"
+cpus = 4
+ram_mib = 4096
+local_llm = false
+
+[profiles.opencode]
+image = "ghcr.io/chinstrap-os/agent-opencode:latest"
+cmd = ["opencode"]
+egress_profile = "dev-default"
+cpus = 4
+ram_mib = 4096
+local_llm = false
+
+[profiles.local]
+image = "ghcr.io/chinstrap-os/agent-base:latest"
+cmd = ["/bin/sh"]
+egress_profile = "offline"
+cpus = 4
+ram_mib = 4096
+local_llm = true

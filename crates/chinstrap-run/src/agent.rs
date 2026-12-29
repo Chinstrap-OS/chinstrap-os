@@ -1,20 +1,69 @@
 //! `crun-krun` microVM command builder for isolated AI agents and CLI workloads.
 
 use crate::cli::AgentArgs;
+use crate::profiles::AgentProfile;
 use anyhow::{bail, Result};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Read-only path inside the OS image holding Chinstrap agent skill Markdown files.
 pub const SKILLS_HOST_DIR: &str = "/usr/share/chinstrap/skills";
 
-/// Host-registered MCP connection metadata injected into the agent microVM via env vars.
+/// `NO_PROXY` list ensuring guest-to-host control-plane calls bypass the egress proxy.
+pub const DEFAULT_NO_PROXY: &str = "localhost,127.0.0.1,host.containers.internal";
+
+/// Resolved agent launch configuration after applying CLI overrides on top of a profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAgentArgs {
+    pub profile_name: String,
+    pub workspace: PathBuf,
+    pub workspace_ro: bool,
+    pub image: String,
+    pub cpus: u8,
+    pub ram_mib: u32,
+    pub egress_profile: String,
+    pub local_llm: bool,
+    pub cmd: Vec<String>,
+}
+
+impl ResolvedAgentArgs {
+    pub fn resolve(opts: &AgentArgs, profile: &AgentProfile) -> Self {
+        let egress_profile = if opts.offline {
+            "offline".to_string()
+        } else {
+            opts.egress
+                .clone()
+                .unwrap_or_else(|| profile.egress_profile.clone())
+        };
+        let cmd = if opts.cmd.is_empty() {
+            profile.cmd.clone()
+        } else {
+            opts.cmd.clone()
+        };
+        Self {
+            profile_name: opts.profile.clone(),
+            workspace: opts.workspace.clone(),
+            workspace_ro: opts.workspace_ro,
+            image: opts.image.clone().unwrap_or_else(|| profile.image.clone()),
+            cpus: opts.cpus.unwrap_or(profile.cpus),
+            ram_mib: opts.ram_mib.unwrap_or(profile.ram_mib),
+            egress_profile,
+            local_llm: opts.local_llm || profile.local_llm,
+            cmd,
+        }
+    }
+}
+
+/// Host-registered MCP, LLM gateway, and egress proxy metadata injected into the microVM.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxLaunchEnv {
     pub instance_id: String,
     pub guest_mcp_url: String,
+    pub guest_llm_base_url: Option<String>,
+    pub guest_egress_proxy_url: Option<String>,
     pub bearer_token: String,
+    pub local_llm: bool,
 }
 
 /// Fully constructed external command ready to print (`--dry-run`) or execute.
@@ -112,11 +161,25 @@ pub fn rewrite_mcp_url_for_guest(mcp_url: &str, mcp_host: &str) -> Result<String
     }
 }
 
+/// Build an authenticated HTTP proxy URL embedding the sandbox bearer token.
+pub fn build_authenticated_proxy_url(proxy_url: &str, bearer_token: &str) -> Result<String> {
+    let (scheme, rest) = proxy_url
+        .split_once("://")
+        .ok_or_else(|| anyhow::anyhow!("invalid proxy URL '{proxy_url}': missing scheme"))?;
+    let trimmed = rest.trim_end_matches('/');
+    Ok(format!("{scheme}://chinstrap:{bearer_token}@{trimmed}"))
+}
+
 /// Reject dangerous workspace mounts that would leak host secrets or runtime sockets.
-pub fn validate_workspace_path(
+///
+/// When `workspace_ro` is `true`, a direct child directory under
+/// `$XDG_RUNTIME_DIR/chinstrap/crashes/<crash_id>` is explicitly permitted for
+/// read-only crash-triage forensic microVMs.
+pub fn validate_workspace_path_with_mode(
     workspace: &Path,
     home_dir: Option<&Path>,
     runtime_dir: Option<&Path>,
+    workspace_ro: bool,
 ) -> Result<()> {
     let normalized = workspace
         .canonicalize()
@@ -153,19 +216,42 @@ pub fn validate_workspace_path(
             .canonicalize()
             .unwrap_or_else(|_| runtime.to_path_buf());
         if normalized.starts_with(&rt_norm) {
-            bail!(
-                "refusing to mount host XDG runtime directory ({}) into agent microVM",
-                normalized.display()
-            );
+            let crashes_root = rt_norm.join("chinstrap").join("crashes");
+            let is_staged_crash_bundle = workspace_ro
+                && normalized
+                    .strip_prefix(&crashes_root)
+                    .ok()
+                    .map(|rel| {
+                        let mut comps = rel.components();
+                        matches!(comps.next(), Some(std::path::Component::Normal(_)))
+                            && comps.next().is_none()
+                    })
+                    .unwrap_or(false);
+
+            if !is_staged_crash_bundle {
+                bail!(
+                    "refusing to mount host XDG runtime directory ({}) into agent microVM",
+                    normalized.display()
+                );
+            }
         }
     }
 
     Ok(())
 }
 
+/// Reject dangerous read-write workspace mounts that would leak host secrets or runtime sockets.
+pub fn validate_workspace_path(
+    workspace: &Path,
+    home_dir: Option<&Path>,
+    runtime_dir: Option<&Path>,
+) -> Result<()> {
+    validate_workspace_path_with_mode(workspace, home_dir, runtime_dir, false)
+}
+
 /// Build the rootless `podman run --rm -it --runtime=krun` invocation for an agent microVM.
 pub fn build_agent_command(
-    opts: &AgentArgs,
+    opts: &ResolvedAgentArgs,
     home_dir: Option<&Path>,
     runtime_dir: Option<&Path>,
     euid: u32,
@@ -180,9 +266,10 @@ pub fn build_agent_command(
         bail!("--ram-mib must be at least 128 MiB for libkrun microVMs");
     }
 
-    validate_workspace_path(&opts.workspace, home_dir, runtime_dir)?;
+    validate_workspace_path_with_mode(&opts.workspace, home_dir, runtime_dir, opts.workspace_ro)?;
 
-    let workspace_mount = format!("{}:/workspace:rw,Z", opts.workspace.display());
+    let mount_mode = if opts.workspace_ro { "ro,Z" } else { "rw,Z" };
+    let workspace_mount = format!("{}:/workspace:{mount_mode}", opts.workspace.display());
     // `/usr` is read-only on immutable bootc/composefs images, so omit `,Z`
     // (which would call `lsetxattr` on `/usr/share/chinstrap/skills` and fail with EROFS).
     let skills_mount = format!("{SKILLS_HOST_DIR}:{SKILLS_HOST_DIR}:ro");
@@ -214,11 +301,39 @@ pub fn build_agent_command(
         "-e".to_string(),
         format!("CHINSTRAP_INSTANCE_ID={}", sandbox.instance_id),
         "-e".to_string(),
+        format!("CHINSTRAP_PROFILE={}", opts.profile_name),
+        "-e".to_string(),
+        format!("CHINSTRAP_EGRESS_PROFILE={}", opts.egress_profile),
+        "-e".to_string(),
         format!("CHINSTRAP_MCP_URL={}", sandbox.guest_mcp_url),
         "-e".to_string(),
         format!("CHINSTRAP_MCP_TOKEN={}", sandbox.bearer_token),
-        opts.image.clone(),
     ];
+
+    if let Some(llm_url) = sandbox.guest_llm_base_url.as_deref() {
+        args.push("-e".to_string());
+        args.push(format!("CHINSTRAP_LLM_BASE_URL={llm_url}"));
+        if sandbox.local_llm || opts.local_llm {
+            args.push("-e".to_string());
+            args.push(format!("OPENAI_BASE_URL={llm_url}"));
+            args.push("-e".to_string());
+            args.push(format!("OPENAI_API_KEY={}", sandbox.bearer_token));
+        }
+    }
+
+    if let Some(proxy_url) = sandbox.guest_egress_proxy_url.as_deref() {
+        let auth_proxy = build_authenticated_proxy_url(proxy_url, &sandbox.bearer_token)?;
+        for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            args.push("-e".to_string());
+            args.push(format!("{key}={auth_proxy}"));
+        }
+        for key in ["NO_PROXY", "no_proxy"] {
+            args.push("-e".to_string());
+            args.push(format!("{key}={DEFAULT_NO_PROXY}"));
+        }
+    }
+
+    args.push(opts.image.clone());
     args.extend(opts.cmd.iter().cloned());
 
     Ok(CommandSpec {
@@ -231,17 +346,19 @@ pub fn build_agent_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::{AgentsConfig, EMBEDDED_DEFAULT_AGENTS_TOML};
     use std::path::PathBuf;
 
-    fn sample_args(workspace: PathBuf) -> AgentArgs {
-        AgentArgs {
+    fn sample_args(workspace: PathBuf) -> ResolvedAgentArgs {
+        ResolvedAgentArgs {
+            profile_name: "default".into(),
             workspace,
+            workspace_ro: false,
             image: "ghcr.io/chinstrap-os/agent-base:latest".into(),
             cpus: 4,
             ram_mib: 4096,
-            mcp_host: "host.containers.internal".into(),
-            control_socket: None,
-            dry_run: true,
+            egress_profile: "dev-default".into(),
+            local_llm: false,
             cmd: vec!["uname".into(), "-r".into()],
         }
     }
@@ -250,7 +367,10 @@ mod tests {
         SandboxLaunchEnv {
             instance_id: "11111111-2222-4333-8444-555555555555".into(),
             guest_mcp_url: "http://host.containers.internal:5200/mcp".into(),
+            guest_llm_base_url: Some("http://host.containers.internal:5200/llm/v1".into()),
+            guest_egress_proxy_url: Some("http://host.containers.internal:5201".into()),
             bearer_token: "deadbeef".into(),
+            local_llm: false,
         }
     }
 
@@ -291,11 +411,99 @@ mod tests {
             .args
             .contains(&"CHINSTRAP_MCP_URL=http://host.containers.internal:5200/mcp".to_string()));
         assert!(spec.args.contains(&"CHINSTRAP_MCP_TOKEN=deadbeef".to_string()));
+        assert!(spec
+            .args
+            .contains(&"CHINSTRAP_LLM_BASE_URL=http://host.containers.internal:5200/llm/v1".to_string()));
+        assert!(spec
+            .args
+            .contains(&"HTTP_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()));
+        assert!(spec
+            .args
+            .contains(&"HTTPS_PROXY=http://chinstrap:deadbeef@host.containers.internal:5201".to_string()));
+        assert!(spec
+            .args
+            .contains(&format!("NO_PROXY={DEFAULT_NO_PROXY}")));
+        assert!(!spec.args.iter().any(|a| a.starts_with("OPENAI_BASE_URL=")));
         assert!(!spec
             .args
             .iter()
             .any(|a| a.contains(".ssh") || a.contains(".aws") || a.contains("/run/user/1000")));
         assert_eq!(&spec.args[spec.args.len() - 2..], &["uname", "-r"]);
+    }
+
+    #[test]
+    fn profile_and_offline_overrides_wire_local_llm_and_proxy_env() {
+        let cfg = AgentsConfig::from_toml_str(EMBEDDED_DEFAULT_AGENTS_TOML).unwrap();
+        let local_prof = cfg.get("local").unwrap();
+        let cli_args = AgentArgs {
+            profile: "local".into(),
+            workspace: PathBuf::from("/home/dev/proj"),
+            workspace_ro: false,
+            image: None,
+            cpus: Some(8),
+            ram_mib: None,
+            egress: None,
+            offline: false,
+            local_llm: false,
+            mcp_host: "host.containers.internal".into(),
+            control_socket: None,
+            dry_run: true,
+            cmd: vec![],
+        };
+        let resolved = ResolvedAgentArgs::resolve(&cli_args, local_prof);
+        assert_eq!(resolved.cpus, 8);
+        assert_eq!(resolved.egress_profile, "offline");
+        assert!(resolved.local_llm);
+
+        let mut env = sample_env();
+        env.local_llm = resolved.local_llm;
+        let spec = build_agent_command(
+            &resolved,
+            Some(Path::new("/home/dev")),
+            Some(Path::new("/run/user/1000")),
+            1000,
+            &env,
+        )
+        .unwrap();
+        assert!(spec.args.contains(&"CHINSTRAP_EGRESS_PROFILE=offline".to_string()));
+        assert!(spec
+            .args
+            .contains(&"OPENAI_BASE_URL=http://host.containers.internal:5200/llm/v1".to_string()));
+        assert!(spec.args.contains(&"OPENAI_API_KEY=deadbeef".to_string()));
+
+        // --offline overrides dev-default profile
+        let dev_prof = cfg.get("claude").unwrap();
+        let offline_cli = AgentArgs {
+            profile: "claude".into(),
+            offline: true,
+            ..cli_args
+        };
+        let resolved_offline = ResolvedAgentArgs::resolve(&offline_cli, dev_prof);
+        assert_eq!(resolved_offline.egress_profile, "offline");
+        assert_eq!(resolved_offline.cmd, vec!["claude"]);
+    }
+
+    #[test]
+    fn allows_readonly_crash_bundle_but_blocks_other_runtime_dirs() {
+        let home = Path::new("/home/dev");
+        let rt = Path::new("/run/user/1000");
+
+        let mut crash_args = sample_args(PathBuf::from("/run/user/1000/chinstrap/crashes/123-app-42"));
+        crash_args.workspace_ro = true;
+        let spec = build_agent_command(&crash_args, Some(home), Some(rt), 1000, &sample_env())
+            .expect("read-only crash bundle should be allowed");
+        assert!(spec
+            .args
+            .contains(&"/run/user/1000/chinstrap/crashes/123-app-42:/workspace:ro,Z".to_string()));
+
+        // Same path read-write must be rejected.
+        crash_args.workspace_ro = false;
+        assert!(build_agent_command(&crash_args, Some(home), Some(rt), 1000, &sample_env()).is_err());
+
+        // Parent crashes dir itself must be rejected even with ro.
+        let mut parent_args = sample_args(PathBuf::from("/run/user/1000/chinstrap/crashes"));
+        parent_args.workspace_ro = true;
+        assert!(build_agent_command(&parent_args, Some(home), Some(rt), 1000, &sample_env()).is_err());
     }
 
     #[test]

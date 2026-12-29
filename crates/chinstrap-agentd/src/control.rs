@@ -2,6 +2,7 @@
 
 use crate::approval::{ApprovalDecision, ApprovalQueue, ApprovalRequest};
 use crate::backend::DesktopBackend;
+use crate::crash_watcher::launch_crash_triage;
 use crate::registry::{SandboxContext, SandboxKind, SandboxRegistration, SandboxRegistry};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,10 @@ pub struct ControlState {
     pub registry: SandboxRegistry,
     pub approval_queue: ApprovalQueue,
     pub mcp_url: String,
+    pub llm_base_url: String,
+    pub egress_proxy_url: Option<String>,
+    pub crashes_dir: PathBuf,
+    pub triage_profile: String,
 }
 
 /// Requests accepted over the host-only control Unix socket.
@@ -40,12 +45,17 @@ pub enum ControlRequest {
         container_name: Option<String>,
         #[serde(default)]
         pid: Option<u32>,
+        #[serde(default)]
+        egress_profile: Option<String>,
     },
     UnregisterSandbox {
         instance_id: String,
     },
     KillSandbox {
         instance_id: String,
+    },
+    TriageCrash {
+        crash_id: String,
     },
     SetSandboxBorder {
         app_id: String,
@@ -67,6 +77,9 @@ pub enum ControlRequest {
 pub enum ControlResponse {
     Registered {
         mcp_url: String,
+        llm_base_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        egress_proxy_url: Option<String>,
         bearer_token: String,
     },
     Unregistered {
@@ -74,6 +87,10 @@ pub enum ControlResponse {
     },
     Killed {
         killed: bool,
+    },
+    TriageStarted {
+        crash_id: String,
+        crash_dir: PathBuf,
     },
     BorderSet {
         app_id: String,
@@ -113,6 +130,7 @@ pub async fn handle_control_request(state: &ControlState, req: ControlRequest) -
             image,
             container_name,
             pid,
+            egress_profile,
         } => match state.registry.register(SandboxRegistration {
             instance_id,
             kind,
@@ -121,9 +139,12 @@ pub async fn handle_control_request(state: &ControlState, req: ControlRequest) -
             workspace,
             container_name,
             pid,
+            egress_profile,
         }) {
             Ok(bearer_token) => ControlResponse::Registered {
                 mcp_url: state.mcp_url.clone(),
+                llm_base_url: state.llm_base_url.clone(),
+                egress_proxy_url: state.egress_proxy_url.clone(),
                 bearer_token,
             },
             Err(err) => ControlResponse::Error {
@@ -147,6 +168,17 @@ pub async fn handle_control_request(state: &ControlState, req: ControlRequest) -
             );
             terminate_sandbox(&ctx).await;
             ControlResponse::Killed { killed: true }
+        }
+        ControlRequest::TriageCrash { crash_id } => {
+            match launch_crash_triage(&state.crashes_dir, &crash_id, &state.triage_profile).await {
+                Ok(crash_dir) => ControlResponse::TriageStarted {
+                    crash_id,
+                    crash_dir,
+                },
+                Err(err) => ControlResponse::Error {
+                    message: format!("triage_crash failed: {err}"),
+                },
+            }
         }
         ControlRequest::SetSandboxBorder { app_id, hex_color } => {
             if app_id.trim().is_empty() {
