@@ -25,22 +25,43 @@ pub struct ResolvedPaths {
 
 /// Resolve home, XDG config, and XDG data directories from CLI overrides or environment.
 pub fn resolve_paths(cli: &Cli) -> ResolvedPaths {
+    resolve_paths_with_env(
+        cli,
+        std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+    )
+}
+
+fn resolve_paths_with_env(
+    cli: &Cli,
+    env_home: Option<PathBuf>,
+    env_xdg_config: Option<PathBuf>,
+    env_xdg_data: Option<PathBuf>,
+) -> ResolvedPaths {
+    let explicit_home = cli.home_dir.is_some();
     let home_dir = cli
         .home_dir
         .clone()
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .or(env_home)
         .unwrap_or_else(|| PathBuf::from("."));
 
+    // When --home-dir is explicitly supplied, ignore host XDG_* env vars so
+    // callers and tests stay strictly confined to the requested home directory.
     let config_dir = cli
         .config_dir
         .clone()
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or(if explicit_home { None } else { env_xdg_config })
         .unwrap_or_else(|| home_dir.join(".config"));
 
     let data_dir = cli
         .data_dir
         .clone()
-        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+        .or(if explicit_home { None } else { env_xdg_data })
         .unwrap_or_else(|| home_dir.join(".local/share"));
 
     ResolvedPaths {
@@ -331,5 +352,32 @@ mod tests {
         let egress_raw =
             std::fs::read_to_string(home.join(".config/chinstrap/egress.toml")).unwrap();
         assert!(egress_raw.contains("Selected default egress profile: offline"));
+    }
+
+    #[test]
+    fn explicit_home_dir_ignores_host_xdg_env_vars() {
+        let cli = Cli::parse_from(["chinstrap-init", "--home-dir", "/tmp/test-home"]);
+        let resolved = resolve_paths_with_env(
+            &cli,
+            Some(PathBuf::from("/home/runner")),
+            Some(PathBuf::from("/home/runner/.config")),
+            Some(PathBuf::from("/home/runner/.local/share")),
+        );
+        assert_eq!(resolved.home_dir, PathBuf::from("/tmp/test-home"));
+        assert_eq!(resolved.config_dir, PathBuf::from("/tmp/test-home/.config"));
+        assert_eq!(
+            resolved.data_dir,
+            PathBuf::from("/tmp/test-home/.local/share")
+        );
+
+        let cli_no_home = Cli::parse_from(["chinstrap-init"]);
+        let resolved_xdg = resolve_paths_with_env(
+            &cli_no_home,
+            Some(PathBuf::from("/home/runner")),
+            Some(PathBuf::from("/custom/config")),
+            Some(PathBuf::from("/custom/data")),
+        );
+        assert_eq!(resolved_xdg.config_dir, PathBuf::from("/custom/config"));
+        assert_eq!(resolved_xdg.data_dir, PathBuf::from("/custom/data"));
     }
 }
