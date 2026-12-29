@@ -30,3 +30,21 @@ Call `desktop.propose_config_diff` via `chinstrap-agentd` with:
 
 The daemon validates RON syntax, snapshots `~/.config` in Git, and awaits
 explicit human approval.
+
+## Agent Quick-Launch Shortcut (`Super+Shift+A`)
+
+To bind `Super+Shift+A` to `/usr/bin/chinstrap-agent-launch` in COSMIC, add the
+following entry to `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`:
+
+```ron
+{
+    (
+        modifiers: [
+            Super,
+            Shift,
+        ],
+        key: "A",
+        description: Some("Launch Chinstrap Agent microVM"),
+    ): Spawn("/usr/bin/chinstrap-agent-launch"),
+}
+```

@@ -26,10 +26,12 @@ pub fn format_waybar_status(
         "idle"
     };
 
-    let text = if !approvals.is_empty() {
-        format!("🛡 {} !{}", sandboxes.len(), approvals.len())
-    } else {
-        format!("🛡 {}", sandboxes.len())
+    let total_blocked: u64 = sandboxes.iter().map(|s| s.blocked_egress_count).sum();
+    let text = match (!approvals.is_empty(), total_blocked > 0) {
+        (true, true) => format!("🛡 {} !{} ⛔{}", sandboxes.len(), approvals.len(), total_blocked),
+        (true, false) => format!("🛡 {} !{}", sandboxes.len(), approvals.len()),
+        (false, true) => format!("🛡 {} ⛔{}", sandboxes.len(), total_blocked),
+        (false, false) => format!("🛡 {}", sandboxes.len()),
     };
 
     let tooltip = if sandboxes.is_empty() && approvals.is_empty() {
@@ -42,10 +44,16 @@ pub fn format_waybar_status(
                 .as_deref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "no workspace".to_string());
+            let egress_note = match (sb.egress_profile.as_deref(), sb.blocked_egress_count) {
+                (Some(prof), 0) => format!(" [egress:{prof}]"),
+                (Some(prof), n) => format!(" [egress:{prof}, blocked:{n}]"),
+                (None, 0) => String::new(),
+                (None, n) => format!(" [blocked:{n}]"),
+            };
             if let Some(app_id) = sb.app_id.as_deref() {
-                lines.push(format!("[{}] {} ({app_id}) — {ws}", sb.kind, sb.image));
+                lines.push(format!("[{}] {} ({app_id}) — {ws}{egress_note}", sb.kind, sb.image));
             } else {
-                lines.push(format!("[{}] {} — {ws}", sb.kind, sb.image));
+                lines.push(format!("[{}] {} — {ws}{egress_note}", sb.kind, sb.image));
             }
         }
         if !approvals.is_empty() {
@@ -86,13 +94,18 @@ pub fn format_human_status(
     if sandboxes.is_empty() {
         let _ = writeln!(out, "  (none)");
     } else {
-        let _ = writeln!(out, "  {:<12} {:<6} {:<32} WORKSPACE", "INSTANCE", "KIND", "IMAGE");
+        let _ = writeln!(
+            out,
+            "  {:<12} {:<6} {:<12} {:<7} {:<32} WORKSPACE",
+            "INSTANCE", "KIND", "EGRESS", "BLOCKED", "IMAGE"
+        );
         for sb in sandboxes {
             let short_id = if sb.instance_id.len() > 10 {
                 &sb.instance_id[..10]
             } else {
                 &sb.instance_id
             };
+            let egress = sb.egress_profile.as_deref().unwrap_or("-");
             let ws = sb
                 .workspace
                 .as_deref()
@@ -100,8 +113,8 @@ pub fn format_human_status(
                 .unwrap_or_else(|| "-".to_string());
             let _ = writeln!(
                 out,
-                "  {:<12} {:<6} {:<32} {}",
-                short_id, sb.kind, sb.image, ws
+                "  {:<12} {:<6} {:<12} {:<7} {:<32} {}",
+                short_id, sb.kind, egress, sb.blocked_egress_count, sb.image, ws
             );
         }
     }
@@ -137,6 +150,8 @@ mod tests {
             started_at: 100,
             container_name: Some("chinstrap-agent-1111".into()),
             pid: Some(1234),
+            egress_profile: Some("dev-default".into()),
+            blocked_egress_count: 3,
         }
     }
 
@@ -150,6 +165,8 @@ mod tests {
             started_at: 200,
             container_name: Some("chinstrap-gui-aaaa".into()),
             pid: Some(5678),
+            egress_profile: None,
+            blocked_egress_count: 0,
         }
     }
 
@@ -180,8 +197,10 @@ mod tests {
         let sandboxes = vec![sample_agent(), sample_gui()];
         let out = format_waybar_status(&sandboxes, &[]);
         assert_eq!(out.class, "active");
-        assert_eq!(out.text, "🛡 2");
-        assert!(out.tooltip.contains("[agent] ghcr.io/chinstrap-os/agent:latest — /home/dev/repo"));
+        assert_eq!(out.text, "🛡 2 ⛔3");
+        assert!(out
+            .tooltip
+            .contains("[agent] ghcr.io/chinstrap-os/agent:latest — /home/dev/repo [egress:dev-default, blocked:3]"));
         assert!(out
             .tooltip
             .contains("[gui] ghcr.io/chinstrap-os/editor:latest (org.example.Editor) — no workspace"));
@@ -196,7 +215,7 @@ mod tests {
         let approvals = vec![sample_approval()];
         let out = format_waybar_status(&sandboxes, &approvals);
         assert_eq!(out.class, "attention");
-        assert_eq!(out.text, "🛡 1 !1");
+        assert_eq!(out.text, "🛡 1 !1 ⛔3");
         assert!(out.tooltip.contains("Pending approvals (1):"));
         assert!(out.tooltip.contains("niri/config.kdl"));
         assert!(out.tooltip.contains("Adjust gaps to 12px"));
@@ -217,6 +236,8 @@ mod tests {
         let text = format_human_status(&[sample_agent()], &[sample_approval()]);
         assert!(text.contains("Active sandboxes: 1"));
         assert!(text.contains("agent"));
+        assert!(text.contains("dev-default"));
+        assert!(text.contains("3"));
         assert!(text.contains("/home/dev/repo"));
         assert!(text.contains("Pending approvals: 1"));
         assert!(text.contains("req-1"));

@@ -1,0 +1,25 @@
+# Chinstrap OS default host-enforced egress allowlist profiles.
+# Copy to ~/.config/chinstrap/egress.toml to customize or add profiles.
+
+[profiles.dev-default]
+mode = "allowlist"
+allow_domains = [
+    "github.com",
+    "*.github.com",
+    "*.githubusercontent.com",
+    "crates.io",
+    "static.crates.io",
+    "index.crates.io",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+]
+
+[profiles.offline]
+mode = "deny_all"
+
+[profiles.permissive]
+mode = "allow_public"

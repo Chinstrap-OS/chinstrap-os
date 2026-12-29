@@ -5,6 +5,11 @@ use chinstrap_agentd::config_tx::ConfigTxManager;
 use chinstrap_agentd::control::{
     send_control_request, serve_control_socket, ControlRequest, ControlResponse, ControlState,
 };
+use chinstrap_agentd::crash_watcher::{resolve_crashes_dir, run_crash_watcher};
+use chinstrap_agentd::egress_proxy::{
+    bind_egress_proxy, EgressConfig, DEFAULT_SYSTEM_EGRESS_CONFIG,
+};
+use chinstrap_agentd::llm_proxy::DEFAULT_UPSTREAM_LLM_URL;
 use chinstrap_agentd::mcp::bind_mcp_server;
 use chinstrap_agentd::registry::SandboxRegistry;
 use chinstrap_agentd::status::{format_human_status, format_waybar_offline, format_waybar_status};
@@ -29,6 +34,23 @@ struct Cli {
     /// Loopback TCP bind address for the rmcp Streamable HTTP server.
     #[arg(long, global = true, env = "CHINSTRAP_MCP_BIND", default_value = "127.0.0.1:5200")]
     mcp_bind: SocketAddr,
+
+    /// Loopback TCP bind address for the host-enforced HTTP/CONNECT egress allowlist proxy.
+    #[arg(long, global = true, env = "CHINSTRAP_EGRESS_BIND", default_value = "127.0.0.1:5201")]
+    egress_bind: SocketAddr,
+
+    /// Upstream base URL for the local RamaLama OpenAI-compatible router server.
+    #[arg(
+        long,
+        global = true,
+        env = "CHINSTRAP_UPSTREAM_LLM_URL",
+        default_value = DEFAULT_UPSTREAM_LLM_URL
+    )]
+    llm_upstream: String,
+
+    /// Default agent profile used when launching crash triage microVMs.
+    #[arg(long, global = true, env = "CHINSTRAP_TRIAGE_PROFILE", default_value = "default")]
+    triage_profile: String,
 
     /// Configuration root directory (defaults to $XDG_CONFIG_HOME or ~/.config).
     #[arg(long, global = true)]
@@ -68,6 +90,8 @@ enum Commands {
         #[arg(long)]
         waybar: bool,
     },
+    /// Launch a read-only forensic microVM for a staged crash bundle ID.
+    Triage { crash_id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -109,7 +133,16 @@ async fn main() -> Result<()> {
 
     match cli.command.unwrap_or(Commands::Serve) {
         Commands::Serve => {
-            run_daemon(control_socket, cli.mcp_bind, config_dir, history_dir).await
+            run_daemon(
+                control_socket,
+                cli.mcp_bind,
+                cli.egress_bind,
+                cli.llm_upstream,
+                cli.triage_profile,
+                config_dir,
+                history_dir,
+            )
+            .await
         }
         Commands::Rollback { steps } => {
             let backend = detect_backend();
@@ -124,12 +157,16 @@ async fn main() -> Result<()> {
         Commands::Approvals { action } => handle_approvals_cli(&control_socket, action).await,
         Commands::Sandboxes { action } => handle_sandboxes_cli(&control_socket, action).await,
         Commands::Status { waybar } => handle_status_cli(&control_socket, waybar).await,
+        Commands::Triage { crash_id } => handle_triage_cli(&control_socket, crash_id).await,
     }
 }
 
 async fn run_daemon(
     control_socket: PathBuf,
     mcp_bind: SocketAddr,
+    egress_bind: SocketAddr,
+    llm_upstream: String,
+    triage_profile: String,
     config_dir: PathBuf,
     history_dir: PathBuf,
 ) -> Result<()> {
@@ -138,6 +175,8 @@ async fn run_daemon(
     let approval_queue = ApprovalQueue::new();
     let approval_gate = Arc::new(HostDialogGate::new(approval_queue.clone()));
     let config_tx = Arc::new(ConfigTxManager::new(config_dir.clone(), history_dir.clone()));
+    let egress_config = EgressConfig::load(Some(&config_dir), Path::new(DEFAULT_SYSTEM_EGRESS_CONFIG));
+    let crashes_dir = resolve_crashes_dir();
 
     let extra_allowed_hosts: Vec<String> = std::env::var("CHINSTRAP_MCP_ALLOWED_HOSTS")
         .ok()
@@ -157,17 +196,29 @@ async fn run_daemon(
         Arc::clone(&config_tx),
         approval_gate,
         extra_allowed_hosts,
+        llm_upstream.clone(),
         ct.clone(),
     )
     .await
     .with_context(|| format!("failed to bind MCP HTTP server on {mcp_bind}"))?;
 
+    let (actual_egress_addr, egress_fut) =
+        bind_egress_proxy(egress_bind, registry.clone(), egress_config, ct.clone())
+            .await
+            .with_context(|| format!("failed to bind egress proxy on {egress_bind}"))?;
+
     let mcp_url = format!("http://{actual_addr}/mcp");
+    let llm_base_url = format!("http://{actual_addr}/llm/v1");
+    let egress_proxy_url = format!("http://{actual_egress_addr}");
     let control_state = Arc::new(ControlState {
         backend: Arc::clone(&backend),
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
+        llm_base_url: llm_base_url.clone(),
+        egress_proxy_url: Some(egress_proxy_url.clone()),
+        crashes_dir: crashes_dir.clone(),
+        triage_profile: triage_profile.clone(),
     });
 
     info!(
@@ -176,8 +227,26 @@ async fn run_daemon(
         history_dir = %history_dir.display(),
         control_socket = %control_socket.display(),
         mcp_url = %mcp_url,
+        llm_base_url = %llm_base_url,
+        llm_upstream = %llm_upstream,
+        egress_proxy_url = %egress_proxy_url,
+        crashes_dir = %crashes_dir.display(),
+        triage_profile = %triage_profile,
         "starting chinstrap-agentd"
     );
+
+    let disable_crash_watcher = std::env::var("CHINSTRAP_DISABLE_CRASH_WATCHER")
+        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+        .unwrap_or(false);
+    if !disable_crash_watcher {
+        let watcher_socket = control_socket.clone();
+        let watcher_ct = ct.clone();
+        tokio::spawn(async move {
+            run_crash_watcher(crashes_dir, triage_profile, watcher_socket, watcher_ct).await;
+        });
+    } else {
+        info!("crash_watcher disabled via CHINSTRAP_DISABLE_CRASH_WATCHER");
+    }
 
     let signal_ct = ct.clone();
     tokio::spawn(async move {
@@ -187,7 +256,7 @@ async fn run_daemon(
     });
 
     let control_fut = serve_control_socket(&control_socket, control_state, ct);
-    tokio::try_join!(control_fut, mcp_fut)?;
+    tokio::try_join!(control_fut, mcp_fut, egress_fut)?;
     Ok(())
 }
 
@@ -356,6 +425,30 @@ async fn handle_status_cli(socket_path: &Path, waybar: bool) -> Result<()> {
             Ok(())
         }
         Err(err) => Err(err),
+    }
+}
+
+async fn handle_triage_cli(socket_path: &Path, crash_id: String) -> Result<()> {
+    let resp = send_control_request(
+        socket_path,
+        &ControlRequest::TriageCrash {
+            crash_id: crash_id.clone(),
+        },
+    )
+    .await?;
+    match resp {
+        ControlResponse::TriageStarted {
+            crash_id,
+            crash_dir,
+        } => {
+            println!(
+                "Launched crash triage microVM for {crash_id} ({})",
+                crash_dir.display()
+            );
+            Ok(())
+        }
+        ControlResponse::Error { message } => bail!("{message}"),
+        other => bail!("unexpected triage_crash response: {other:?}"),
     }
 }
 

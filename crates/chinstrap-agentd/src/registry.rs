@@ -44,6 +44,10 @@ pub struct SandboxContext {
     pub container_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_profile: Option<String>,
+    #[serde(default)]
+    pub blocked_egress_count: u64,
 }
 
 /// Registration metadata provided by `chinstrap-run` over `control.sock`.
@@ -56,6 +60,7 @@ pub struct SandboxRegistration {
     pub workspace: Option<PathBuf>,
     pub container_name: Option<String>,
     pub pid: Option<u32>,
+    pub egress_profile: Option<String>,
 }
 
 #[derive(Default)]
@@ -97,6 +102,8 @@ impl SandboxRegistry {
             started_at,
             container_name: reg.container_name,
             pid: reg.pid,
+            egress_profile: reg.egress_profile,
+            blocked_egress_count: 0,
         };
 
         let mut inner = self
@@ -150,6 +157,23 @@ impl SandboxRegistry {
         matched
     }
 
+    /// Increment the blocked egress counter for `instance_id` and return the new total.
+    pub fn record_blocked_egress(&self, instance_id: &str) -> u64 {
+        let mut inner = self
+            .inner
+            .write()
+            .expect("sandbox registry lock poisoned");
+        let Some(token) = inner.token_by_instance.get(instance_id).cloned() else {
+            return 0;
+        };
+        if let Some(ctx) = inner.by_token.get_mut(&token) {
+            ctx.blocked_egress_count = ctx.blocked_egress_count.saturating_add(1);
+            ctx.blocked_egress_count
+        } else {
+            0
+        }
+    }
+
     /// Return all active sandboxes sorted by `instance_id`.
     pub fn list(&self) -> Vec<SandboxContext> {
         let inner = self
@@ -201,6 +225,7 @@ mod tests {
                 image: "img:1".into(),
                 container_name: Some("chinstrap-agent-inst-1".into()),
                 pid: Some(4242),
+                egress_profile: Some("dev-default".into()),
             })
             .unwrap();
         let tok2 = reg
@@ -212,6 +237,7 @@ mod tests {
                 image: "img:2".into(),
                 container_name: Some("chinstrap-gui-inst-2".into()),
                 pid: Some(4343),
+                egress_profile: None,
             })
             .unwrap();
 
@@ -246,6 +272,7 @@ mod tests {
                 image: "img:1b".into(),
                 container_name: None,
                 pid: None,
+                egress_profile: Some("offline".into()),
             })
             .unwrap();
         assert_ne!(tok1, tok1_new);
@@ -254,6 +281,8 @@ mod tests {
             reg.lookup_by_token(&tok1_new).unwrap().workspace,
             Some(PathBuf::from("/ws/a2"))
         );
+        assert_eq!(reg.record_blocked_egress("inst-1"), 1);
+        assert_eq!(reg.lookup_by_token(&tok1_new).unwrap().blocked_egress_count, 1);
 
         let taken = reg.take("inst-1").expect("inst-1 should be taken");
         assert_eq!(taken.instance_id, "inst-1");
@@ -275,6 +304,7 @@ mod tests {
                 image: "img".into(),
                 container_name: None,
                 pid: None,
+                egress_profile: None,
             })
             .is_err());
     }

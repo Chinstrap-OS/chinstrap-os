@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chinstrap_run::agent::{
     build_agent_command, check_rootless, rewrite_mcp_url_for_guest, validate_workspace_path,
-    CommandSpec, SandboxLaunchEnv,
+    validate_workspace_path_with_mode, CommandSpec, ResolvedAgentArgs, SandboxLaunchEnv,
 };
 use chinstrap_run::cli::{AgentArgs, Cli, Commands, GuiArgs};
 use chinstrap_run::control_client::{
@@ -11,6 +11,7 @@ use chinstrap_run::control_client::{
 use chinstrap_run::gui::{
     build_gui_command, resolve_border_color, resolve_gpu_backend, DEFAULT_NVIDIA_DEVICE,
 };
+use chinstrap_run::profiles::{AgentsConfig, DEFAULT_SYSTEM_AGENTS_CONFIG};
 use chinstrap_run::wayland_security::{
     mint_wayland_security_context, RestrictedWaylandHandle, SecurityContextSpec,
 };
@@ -42,22 +43,51 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
     let euid = unsafe { libc::geteuid() };
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir.as_ref().map(|h| h.join(".config")));
 
-    validate_workspace_path(&args.workspace, home_dir.as_deref(), runtime_dir.as_deref())?;
+    let agents_cfg = AgentsConfig::load(
+        config_dir.as_deref(),
+        Path::new(DEFAULT_SYSTEM_AGENTS_CONFIG),
+    );
+    let profile = agents_cfg.resolve_name(&args.profile)?;
+    let resolved = ResolvedAgentArgs::resolve(&args, profile);
+
+    validate_workspace_path_with_mode(
+        &resolved.workspace,
+        home_dir.as_deref(),
+        runtime_dir.as_deref(),
+        resolved.workspace_ro,
+    )?;
 
     let instance_id = Uuid::new_v4().to_string();
     let container_name = format!("chinstrap-agent-{instance_id}");
 
     if args.dry_run {
-        let placeholder_url = format!("http://{}:5200/mcp", args.mcp_host);
-        let guest_mcp_url = rewrite_mcp_url_for_guest(&placeholder_url, &args.mcp_host)?;
+        let placeholder_mcp = format!("http://{}:5200/mcp", args.mcp_host);
+        let placeholder_llm = format!("http://{}:5200/llm/v1", args.mcp_host);
+        let placeholder_proxy = format!("http://{}:5201", args.mcp_host);
+        let guest_mcp_url = rewrite_mcp_url_for_guest(&placeholder_mcp, &args.mcp_host)?;
+        let guest_llm_base_url =
+            Some(rewrite_mcp_url_for_guest(&placeholder_llm, &args.mcp_host)?);
+        let guest_egress_proxy_url =
+            Some(rewrite_mcp_url_for_guest(&placeholder_proxy, &args.mcp_host)?);
         let env = SandboxLaunchEnv {
             instance_id,
             guest_mcp_url,
+            guest_llm_base_url,
+            guest_egress_proxy_url,
             bearer_token: "<minted-by-chinstrap-agentd>".into(),
+            local_llm: resolved.local_llm,
         };
-        let spec =
-            build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
+        let spec = build_agent_command(
+            &resolved,
+            home_dir.as_deref(),
+            runtime_dir.as_deref(),
+            euid,
+            &env,
+        )?;
         println!("{spec}");
         return Ok(());
     }
@@ -73,29 +103,52 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
             instance_id: &instance_id,
             kind: SandboxKind::Agent,
             app_id: None,
-            workspace: Some(&args.workspace),
-            image: &args.image,
+            workspace: Some(&resolved.workspace),
+            image: &resolved.image,
             container_name: Some(&container_name),
             pid: Some(std::process::id()),
+            egress_profile: Some(&resolved.egress_profile),
         },
     )
     .await?;
     info!(
         instance_id = %instance_id,
+        profile = %resolved.profile_name,
+        egress_profile = %resolved.egress_profile,
         container = %container_name,
         mcp_url = %registered.mcp_url,
+        llm_base_url = ?registered.llm_base_url,
+        egress_proxy_url = ?registered.egress_proxy_url,
         "registered agent sandbox with chinstrap-agentd"
     );
 
     let run_result: Result<i32> = async {
         let guest_mcp_url = rewrite_mcp_url_for_guest(&registered.mcp_url, &args.mcp_host)?;
+        let guest_llm_base_url = registered
+            .llm_base_url
+            .as_deref()
+            .map(|u| rewrite_mcp_url_for_guest(u, &args.mcp_host))
+            .transpose()?;
+        let guest_egress_proxy_url = registered
+            .egress_proxy_url
+            .as_deref()
+            .map(|u| rewrite_mcp_url_for_guest(u, &args.mcp_host))
+            .transpose()?;
         let env = SandboxLaunchEnv {
             instance_id: instance_id.clone(),
             guest_mcp_url,
+            guest_llm_base_url,
+            guest_egress_proxy_url,
             bearer_token: registered.bearer_token.clone(),
+            local_llm: resolved.local_llm,
         };
-        let spec =
-            build_agent_command(&args, home_dir.as_deref(), runtime_dir.as_deref(), euid, &env)?;
+        let spec = build_agent_command(
+            &resolved,
+            home_dir.as_deref(),
+            runtime_dir.as_deref(),
+            euid,
+            &env,
+        )?;
         spawn_and_wait(&spec).await
     }
     .await;
@@ -165,6 +218,7 @@ async fn run_gui(args: GuiArgs) -> Result<()> {
             image: &args.image,
             container_name: Some(&container_name),
             pid: Some(std::process::id()),
+            egress_profile: None,
         },
     )
     .await

@@ -35,8 +35,62 @@ server authenticated by a per-sandbox 256-bit bearer token minted on the host.
 ### Environment Variables Injected Into Agent MicroVMs
 
 - `CHINSTRAP_INSTANCE_ID` — UUIDv4 assigned by `chinstrap-run` (also derived authoritatively on the host from the bearer token; never spoofable via tool arguments).
+- `CHINSTRAP_PROFILE` — Active agent profile name (`default`, `claude`, `opencode`, `local`, or custom).
+- `CHINSTRAP_EGRESS_PROFILE` — Active host-enforced egress allowlist profile (`dev-default`, `offline`, `permissive`, or custom).
 - `CHINSTRAP_MCP_URL` — Guest-reachable Streamable HTTP MCP endpoint (e.g., `http://host.containers.internal:5200/mcp`).
 - `CHINSTRAP_MCP_TOKEN` — Per-sandbox bearer token passed as `Authorization: Bearer $CHINSTRAP_MCP_TOKEN`.
+- `CHINSTRAP_LLM_BASE_URL` — Guest-reachable authenticated local LLM gateway URL (e.g., `http://host.containers.internal:5200/llm/v1`).
+- `OPENAI_BASE_URL` / `OPENAI_API_KEY` — Injected when `--local-llm` or a profile with `local_llm = true` (such as `local`) is active, pointing at `CHINSTRAP_LLM_BASE_URL` with the sandbox bearer token.
+- `HTTP_PROXY` / `HTTPS_PROXY` (`http_proxy` / `https_proxy`) — Authenticated URL for `chinstrap-agentd`'s host-enforced HTTP/CONNECT egress proxy (`http://chinstrap:<token>@host.containers.internal:5201`).
+- `NO_PROXY` (`no_proxy`) — `localhost,127.0.0.1,host.containers.internal` so MCP and local LLM calls bypass the egress proxy.
+
+## Local LLM Gateway (RamaLama Router Mode)
+
+Chinstrap OS ships `ramalama` from official Fedora 45 repositories together
+with the user unit `chinstrap-llm.service` (`ramalama serve --webui off --host 127.0.0.1 --port 8080`).
+It is **not** force-enabled by default; enable it after pulling a model:
+
+```bash
+ramalama pull qwen2.5-coder:7b
+systemctl --user enable --now chinstrap-llm.service
+```
+
+Sandboxed microVMs never talk to port `8080` directly. All calls flow through
+`chinstrap-agentd`'s `/llm/v1/*` reverse proxy, validated by the same
+per-sandbox bearer token used for `/mcp`. If `chinstrap-llm.service` is stopped,
+`/llm/v1/*` returns `503 Service Unavailable`.
+
+## Egress Allowlist Proxy & Agent Profiles
+
+Host-side egress filtering is enforced by `chinstrap-agentd` using
+`~/.config/chinstrap/egress.toml` (falling back to
+`/usr/share/chinstrap/egress.default.toml`):
+
+- `dev-default`: allows `github.com`, `*.github.com`, `*.githubusercontent.com`, `crates.io`, `static.crates.io`, `index.crates.io`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `api.anthropic.com`, `api.openai.com`, and `generativelanguage.googleapis.com`.
+- `offline`: denies all external hosts (MCP and local LLM gateway remain reachable).
+- `permissive`: allows public internet hosts while blocking RFC1918, loopback, link-local, ULA, and IPv4-mapped IPv6 SSRF targets.
+
+Blocked requests are logged via `tracing` and counted per sandbox in
+`chinstrap-agentd status` (human and Waybar JSON) and `cosmic-applet-chinstrap`.
+
+Named agent profiles live in `~/.config/chinstrap/agents.toml` (falling back to
+`/usr/share/chinstrap/agents.default.toml`): `default`, `claude`, `opencode`,
+and `local`. Launch via `chinstrap-run agent --profile <name> --workspace <dir>`
+(supports `--egress <profile>`, `--offline`, `--local-llm`, and `--workspace-ro`)
+or press **`Super+Shift+A`** (`/usr/bin/chinstrap-agent-launch`).
+
+## Crash-to-Agent Triage
+
+`chinstrap-agentd` monitors `systemd-coredump` events via `journalctl`
+(`MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1`), ignoring self-crashes from
+`chinstrap-agentd`. For each crash it creates a mode-`0700` staging directory
+`$XDG_RUNTIME_DIR/chinstrap/crashes/<crash_id>/` containing sanitized
+`crash-summary.json` and `coredump-info.txt` (truncated to 256 KiB and scrubbed
+of `COREDUMP_ENVIRON` and common secret keys), then sends a desktop notification
+with an **Investigate with Agent** action. Triggering it calls `triage_crash` on
+`control.sock` (or run `chinstrap-agentd triage <crash_id>`) and launches an
+ephemeral microVM with the staged bundle mounted **read-only** at `/workspace`
+and `/usr/share/chinstrap/skills/crash-triage.md` available for guidance.
 
 ### Available `rmcp` Tools
 

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Cross-compositor quick-launch helper for Chinstrap OS agent microVMs (Super+Shift+A).
+# Usage: chinstrap-agent-launch [profile] [workspace_dir]
+
+PROFILE="${1:-default}"
+WORKSPACE="${2:-}"
+
+if [[ -z "$WORKSPACE" ]]; then
+    if [[ -t 0 && "$PWD" != "/" && "$PWD" != "$HOME" ]]; then
+        WORKSPACE="$PWD"
+    elif command -v zenity >/dev/null 2>&1; then
+        WORKSPACE="$(zenity --file-selection --directory --title="Select Agent Workspace" 2>/dev/null || true)"
+    elif [[ "$PWD" != "/" && "$PWD" != "$HOME" ]]; then
+        WORKSPACE="$PWD"
+    fi
+fi
+
+if [[ -z "$WORKSPACE" ]]; then
+    exit 0
+fi
+
+# Prefer explicit override, then COSMIC/common Wayland terminals.
+if [[ -n "${CHINSTRAP_TERMINAL:-}" ]]; then
+    TERM_CMD="$CHINSTRAP_TERMINAL"
+elif command -v cosmic-term >/dev/null 2>&1; then
+    TERM_CMD="cosmic-term"
+elif command -v foot >/dev/null 2>&1; then
+    TERM_CMD="foot"
+elif command -v alacritty >/dev/null 2>&1; then
+    TERM_CMD="alacritty"
+elif command -v kitty >/dev/null 2>&1; then
+    TERM_CMD="kitty"
+else
+    exec chinstrap-run agent --profile "$PROFILE" --workspace "$WORKSPACE"
+fi
+
+exec "$TERM_CMD" -e chinstrap-run agent --profile "$PROFILE" --workspace "$WORKSPACE"
