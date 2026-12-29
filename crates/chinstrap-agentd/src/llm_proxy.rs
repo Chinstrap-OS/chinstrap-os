@@ -37,9 +37,7 @@ pub fn build_llm_proxy_router(upstream_base_url: String) -> Router {
         upstream_base_url: upstream_base_url.trim_end_matches('/').to_string(),
     };
 
-    Router::new()
-        .fallback(proxy_llm_request)
-        .with_state(state)
+    Router::new().fallback(proxy_llm_request).with_state(state)
 }
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {

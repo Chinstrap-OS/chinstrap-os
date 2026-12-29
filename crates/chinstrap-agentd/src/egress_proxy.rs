@@ -131,17 +131,21 @@ impl fmt::Display for EgressBlockReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EgressBlockReason::UnknownProfile(p) => write!(f, "unknown egress profile '{p}'"),
-            EgressBlockReason::OfflineMode => {
-                f.write_str("egress denied by offline profile")
-            }
+            EgressBlockReason::OfflineMode => f.write_str("egress denied by offline profile"),
             EgressBlockReason::DomainNotAllowed { profile, host } => {
-                write!(f, "host '{host}' is not allowed by egress profile '{profile}'")
+                write!(
+                    f,
+                    "host '{host}' is not allowed by egress profile '{profile}'"
+                )
             }
             EgressBlockReason::ForbiddenHostname(host) => {
                 write!(f, "host '{host}' is forbidden (loopback/internal)")
             }
             EgressBlockReason::ForbiddenIp(ip) => {
-                write!(f, "destination IP {ip} is forbidden (private/loopback/link-local)")
+                write!(
+                    f,
+                    "destination IP {ip} is forbidden (private/loopback/link-local)"
+                )
             }
             EgressBlockReason::DnsFailed(msg) => {
                 write!(f, "DNS resolution failed: {msg}")
@@ -171,7 +175,9 @@ pub fn domain_matches(pattern: &str, host: &str) -> bool {
         if suffix.is_empty() {
             return false;
         }
-        h.len() > suffix.len() + 1 && h.ends_with(suffix) && h.as_bytes()[h.len() - suffix.len() - 1] == b'.'
+        h.len() > suffix.len() + 1
+            && h.ends_with(suffix)
+            && h.as_bytes()[h.len() - suffix.len() - 1] == b'.'
     } else {
         h == pat
     }
@@ -215,9 +221,7 @@ pub fn is_forbidden_hostname(host: &str) -> bool {
         .trim_end_matches(']')
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    h == "localhost"
-        || h.ends_with(".localhost")
-        || h == "host.containers.internal"
+    h == "localhost" || h.ends_with(".localhost") || h == "host.containers.internal"
 }
 
 /// Check policy rules for a host without performing DNS resolution.
@@ -233,7 +237,11 @@ pub fn check_host_policy(
     match profile.mode {
         EgressMode::DenyAll => return Err(EgressBlockReason::OfflineMode),
         EgressMode::Allowlist => {
-            if !profile.allow_domains.iter().any(|p| domain_matches(p, host)) {
+            if !profile
+                .allow_domains
+                .iter()
+                .any(|p| domain_matches(p, host))
+            {
                 return Err(EgressBlockReason::DomainNotAllowed {
                     profile: profile_name.to_string(),
                     host: host.to_string(),
@@ -341,7 +349,10 @@ pub async fn bind_egress_proxy(
     registry: SandboxRegistry,
     config: EgressConfig,
     ct: CancellationToken,
-) -> Result<(SocketAddr, impl std::future::Future<Output = Result<()>> + Send)> {
+) -> Result<(
+    SocketAddr,
+    impl std::future::Future<Output = Result<()>> + Send,
+)> {
     let listener = TcpListener::bind(bind_addr)
         .await
         .with_context(|| format!("failed to bind egress proxy on {bind_addr}"))?;
@@ -414,10 +425,7 @@ async fn read_request_head(stream: &mut TcpStream) -> Result<Option<ParsedReques
     let mut parts = request_line.split_whitespace();
     let method = parts.next().context("missing HTTP method")?.to_string();
     let target = parts.next().context("missing HTTP target")?.to_string();
-    let version = parts
-        .next()
-        .unwrap_or("HTTP/1.1")
-        .to_string();
+    let version = parts.next().unwrap_or("HTTP/1.1").to_string();
 
     let mut headers = Vec::new();
     for line in lines {
@@ -457,7 +465,10 @@ fn parse_connect_authority(target: &str) -> Result<(String, u16)> {
     Ok((host.to_string(), port))
 }
 
-fn parse_http_proxy_target(target: &str, headers: &[(String, String)]) -> Result<(String, u16, String)> {
+fn parse_http_proxy_target(
+    target: &str,
+    headers: &[(String, String)],
+) -> Result<(String, u16, String)> {
     if let Some(rest) = target.strip_prefix("http://") {
         let (authority, path) = match rest.find('/') {
             Some(idx) => (&rest[..idx], &rest[idx..]),
@@ -474,7 +485,10 @@ fn parse_http_proxy_target(target: &str, headers: &[(String, String)]) -> Result
             };
             (h.to_string(), p)
         } else if let Some((h, ps)) = authority.rsplit_once(':') {
-            (h.to_string(), ps.parse::<u16>().context("invalid port in URL")?)
+            (
+                h.to_string(),
+                ps.parse::<u16>().context("invalid port in URL")?,
+            )
         } else {
             (authority.to_string(), 80)
         };
@@ -497,7 +511,10 @@ fn parse_http_proxy_target(target: &str, headers: &[(String, String)]) -> Result
             };
             (h.to_string(), p)
         } else if let Some((h, ps)) = host_hdr.rsplit_once(':') {
-            (h.to_string(), ps.parse::<u16>().context("invalid port in Host header")?)
+            (
+                h.to_string(),
+                ps.parse::<u16>().context("invalid port in Host header")?,
+            )
         } else {
             (host_hdr.to_string(), 80)
         };
@@ -577,44 +594,51 @@ async fn handle_proxy_client(
             }
         };
 
-        let target_addr = match resolve_and_validate_target(&config, profile_name, &host, port).await
-        {
-            Ok(addr) => addr,
-            Err(reason) => {
-                let count = registry.record_blocked_egress(&sandbox.instance_id);
-                warn!(
-                    instance_id = %sandbox.instance_id,
-                    egress_profile = %profile_name,
-                    method = "CONNECT",
-                    target = %host,
-                    port = port,
-                    reason = %reason,
-                    blocked_egress_count = count,
-                    "blocked sandbox egress request"
-                );
-                send_error_response(&mut client, "403 Forbidden", None, &format!("{reason}\n"))
-                    .await?;
-                return Ok(());
-            }
-        };
+        let target_addr =
+            match resolve_and_validate_target(&config, profile_name, &host, port).await {
+                Ok(addr) => addr,
+                Err(reason) => {
+                    let count = registry.record_blocked_egress(&sandbox.instance_id);
+                    warn!(
+                        instance_id = %sandbox.instance_id,
+                        egress_profile = %profile_name,
+                        method = "CONNECT",
+                        target = %host,
+                        port = port,
+                        reason = %reason,
+                        blocked_egress_count = count,
+                        "blocked sandbox egress request"
+                    );
+                    send_error_response(&mut client, "403 Forbidden", None, &format!("{reason}\n"))
+                        .await?;
+                    return Ok(());
+                }
+            };
 
-        let mut upstream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_addr)).await {
-            Ok(Ok(s)) => s,
-            Ok(Err(err)) => {
-                send_error_response(
-                    &mut client,
-                    "502 Bad Gateway",
-                    None,
-                    &format!("upstream connect failed: {err}\n"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Err(_) => {
-                send_error_response(&mut client, "504 Gateway Timeout", None, "upstream connect timed out\n").await?;
-                return Ok(());
-            }
-        };
+        let mut upstream =
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_addr)).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(err)) => {
+                    send_error_response(
+                        &mut client,
+                        "502 Bad Gateway",
+                        None,
+                        &format!("upstream connect failed: {err}\n"),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                Err(_) => {
+                    send_error_response(
+                        &mut client,
+                        "504 Gateway Timeout",
+                        None,
+                        "upstream connect timed out\n",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
 
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -658,23 +682,30 @@ async fn handle_proxy_client(
         }
     };
 
-    let mut upstream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_addr)).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(err)) => {
-            send_error_response(
-                &mut client,
-                "502 Bad Gateway",
-                None,
-                &format!("upstream connect failed: {err}\n"),
-            )
-            .await?;
-            return Ok(());
-        }
-        Err(_) => {
-            send_error_response(&mut client, "504 Gateway Timeout", None, "upstream connect timed out\n").await?;
-            return Ok(());
-        }
-    };
+    let mut upstream =
+        match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_addr)).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(err)) => {
+                send_error_response(
+                    &mut client,
+                    "502 Bad Gateway",
+                    None,
+                    &format!("upstream connect failed: {err}\n"),
+                )
+                .await?;
+                return Ok(());
+            }
+            Err(_) => {
+                send_error_response(
+                    &mut client,
+                    "504 Gateway Timeout",
+                    None,
+                    "upstream connect timed out\n",
+                )
+                .await?;
+                return Ok(());
+            }
+        };
 
     let mut outbound = format!("{} {} {}\r\n", head.method, origin_path, head.version);
     for (k, v) in &head.headers {
@@ -725,7 +756,10 @@ mod tests {
         assert!(domain_matches("*.github.com", "a.b.github.com"));
         assert!(!domain_matches("*.github.com", "github.com"));
         assert!(!domain_matches("*.github.com", "evilgithub.com"));
-        assert!(!domain_matches("*.githubusercontent.com", "notgithubusercontent.com"));
+        assert!(!domain_matches(
+            "*.githubusercontent.com",
+            "notgithubusercontent.com"
+        ));
     }
 
     #[test]
@@ -863,7 +897,11 @@ mod tests {
         }
 
         // 1. Missing Proxy-Authorization -> 407
-        let r1 = send_raw(addr, "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n").await;
+        let r1 = send_raw(
+            addr,
+            "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n",
+        )
+        .await;
         assert!(r1.starts_with("HTTP/1.1 407 "), "got: {r1}");
 
         // 2. Disallowed domain under dev-default -> 403 + counter incremented
@@ -876,7 +914,13 @@ mod tests {
         )
         .await;
         assert!(r2.starts_with("HTTP/1.1 403 "), "got: {r2}");
-        assert_eq!(registry.lookup_by_token(&dev_token).unwrap().blocked_egress_count, 1);
+        assert_eq!(
+            registry
+                .lookup_by_token(&dev_token)
+                .unwrap()
+                .blocked_egress_count,
+            1
+        );
 
         // 3. Offline profile blocks even github.com -> 403
         let off_b64 = BASE64_STANDARD.encode(format!("chinstrap:{offline_token}"));
@@ -888,7 +932,13 @@ mod tests {
         )
         .await;
         assert!(r3.starts_with("HTTP/1.1 403 "), "got: {r3}");
-        assert_eq!(registry.lookup_by_token(&offline_token).unwrap().blocked_egress_count, 1);
+        assert_eq!(
+            registry
+                .lookup_by_token(&offline_token)
+                .unwrap()
+                .blocked_egress_count,
+            1
+        );
 
         // 4. Permissive profile blocks loopback SSRF -> 403
         let perm_b64 = BASE64_STANDARD.encode(format!("chinstrap:{perm_token}"));
@@ -900,7 +950,13 @@ mod tests {
         )
         .await;
         assert!(r4.starts_with("HTTP/1.1 403 "), "got: {r4}");
-        assert_eq!(registry.lookup_by_token(&perm_token).unwrap().blocked_egress_count, 1);
+        assert_eq!(
+            registry
+                .lookup_by_token(&perm_token)
+                .unwrap()
+                .blocked_egress_count,
+            1
+        );
 
         // 5. Permissive profile blocks RFC1918 SSRF -> 403
         let r5 = send_raw(
@@ -911,7 +967,13 @@ mod tests {
         )
         .await;
         assert!(r5.starts_with("HTTP/1.1 403 "), "got: {r5}");
-        assert_eq!(registry.lookup_by_token(&perm_token).unwrap().blocked_egress_count, 2);
+        assert_eq!(
+            registry
+                .lookup_by_token(&perm_token)
+                .unwrap()
+                .blocked_egress_count,
+            2
+        );
 
         ct.cancel();
         let _ = task.await;

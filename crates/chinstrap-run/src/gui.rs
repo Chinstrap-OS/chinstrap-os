@@ -10,12 +10,7 @@ pub const DEFAULT_NVIDIA_DEVICE: &str = "/dev/nvidia0";
 
 /// Deterministic accent colors assigned to GUI sandboxes when `--border-color` is omitted.
 const DEFAULT_BORDER_PALETTE: &[&str] = &[
-    "#7fc8ff",
-    "#94e2d5",
-    "#f9e2af",
-    "#fab387",
-    "#cba6f7",
-    "#a6e3a1",
+    "#7fc8ff", "#94e2d5", "#f9e2af", "#fab387", "#cba6f7", "#a6e3a1",
 ];
 
 /// Selected GPU execution tier for sandboxed GUI applications.

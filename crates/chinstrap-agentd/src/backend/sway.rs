@@ -24,7 +24,11 @@ impl DesktopBackend for SwayBackend {
     }
 
     async fn set_tiling_mode(&self, mode: TilingMode) -> Result<()> {
-        info!(backend = "sway", ?mode, "set_tiling_mode requested (Phase 2 stub)");
+        info!(
+            backend = "sway",
+            ?mode,
+            "set_tiling_mode requested (Phase 2 stub)"
+        );
         Ok(())
     }
 
@@ -54,7 +58,10 @@ impl DesktopBackend for SwayBackend {
     }
 
     async fn reload(&self) -> Result<()> {
-        info!(backend = "sway", "reload requested (TODO: invoke `swaymsg reload`)");
+        info!(
+            backend = "sway",
+            "reload requested (TODO: invoke `swaymsg reload`)"
+        );
         Ok(())
     }
 

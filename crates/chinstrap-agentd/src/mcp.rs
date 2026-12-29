@@ -12,14 +12,10 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{
-    CallToolResult, ContentBlock, ServerCapabilities, ServerConfig,
-};
+use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{
-    StreamableHttpServerConfig, StreamableHttpService,
-};
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -143,9 +139,7 @@ impl ChinstrapMcpServer {
         }
     }
 
-    #[tool(
-        description = "Set the active workspace tiling mode ('floating' or 'tiled')."
-    )]
+    #[tool(description = "Set the active workspace tiling mode ('floating' or 'tiled').")]
     async fn desktop_set_tiling_mode(
         &self,
         ctx: RequestContext<RoleServer>,
@@ -202,12 +196,14 @@ impl ChinstrapMcpServer {
             .await
         {
             Ok(applied) => Ok(CallToolResult::success(vec![ContentBlock::json(applied)?])),
-            Err(err @ (ConfigTxError::PathViolation(_)
-            | ConfigTxError::DiffError(_)
-            | ConfigTxError::ValidationFailed(_)
-            | ConfigTxError::ApprovalDenied(_))) => Ok(CallToolResult::error(vec![
-                ContentBlock::text(err.to_string()),
-            ])),
+            Err(
+                err @ (ConfigTxError::PathViolation(_)
+                | ConfigTxError::DiffError(_)
+                | ConfigTxError::ValidationFailed(_)
+                | ConfigTxError::ApprovalDenied(_)),
+            ) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                err.to_string(),
+            )])),
             Err(ConfigTxError::Internal(err)) => {
                 Err(ErrorData::internal_error(err.to_string(), None))
             }
@@ -252,7 +248,10 @@ async fn bearer_auth_middleware(
 fn unauthorized_response(message: &str) -> Response {
     (
         StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer realm=\"chinstrap-agentd\"")],
+        [(
+            header::WWW_AUTHENTICATE,
+            "Bearer realm=\"chinstrap-agentd\"",
+        )],
         Json(json!({ "error": message })),
     )
         .into_response()
@@ -286,11 +285,7 @@ pub fn build_mcp_router(
     let server_template = ChinstrapMcpServer::new(backend, config_tx, approval_gate);
 
     let service: StreamableHttpService<ChinstrapMcpServer, LocalSessionManager> =
-        StreamableHttpService::new(
-            move || Ok(server_template.clone()),
-            session_manager,
-            config,
-        );
+        StreamableHttpService::new(move || Ok(server_template.clone()), session_manager, config);
 
     Router::new()
         .route_service("/mcp", service)
@@ -312,7 +307,10 @@ pub async fn bind_mcp_server(
     extra_allowed_hosts: Vec<String>,
     upstream_llm_url: String,
     ct: CancellationToken,
-) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = anyhow::Result<()>> + Send)> {
+) -> anyhow::Result<(
+    SocketAddr,
+    impl std::future::Future<Output = anyhow::Result<()>> + Send,
+)> {
     let listener = TcpListener::bind(bind_addr).await?;
     let local_addr = listener.local_addr()?;
     let router = build_mcp_router(

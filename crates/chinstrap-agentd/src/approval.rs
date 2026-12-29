@@ -128,7 +128,12 @@ impl HostDialogGate {
              Unified Diff:\n\
              --------------------------------------------\n\
              {}\n",
-            req.request_id, req.instance_id, req.image, req.target_file, req.summary, req.unified_diff
+            req.request_id,
+            req.instance_id,
+            req.image,
+            req.target_file,
+            req.summary,
+            req.unified_diff
         )
     }
 

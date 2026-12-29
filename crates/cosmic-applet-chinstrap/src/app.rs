@@ -163,7 +163,9 @@ impl cosmic::Application for ChinstrapApplet {
                     .spacing(2)
                     .width(Length::Fill)
                     .push(widget::text::body(format!("[{kind_label}] {}", sb.image)))
-                    .push(widget::text::caption(format!("{short_id} · {ws_line}{egress_label}")));
+                    .push(widget::text::caption(format!(
+                        "{short_id} · {ws_line}{egress_label}"
+                    )));
 
                 let kill_btn = widget::button::destructive("Kill")
                     .on_press(Message::KillSandbox(sb.instance_id.clone()));

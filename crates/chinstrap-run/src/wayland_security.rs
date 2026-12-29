@@ -243,9 +243,8 @@ pub fn mint_wayland_security_context(
     let mut state = SecurityContextState;
     if let Err(err) = event_queue.roundtrip(&mut state) {
         let _ = std::fs::remove_file(&socket_path);
-        return Err(err).context(
-            "Wayland roundtrip failed while committing wp_security_context_v1 listener",
-        );
+        return Err(err)
+            .context("Wayland roundtrip failed while committing wp_security_context_v1 listener");
     }
 
     // The compositor holds its own duplicated copies of listen_fd and close_read_fd.

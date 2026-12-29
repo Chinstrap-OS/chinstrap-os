@@ -55,9 +55,7 @@ pub struct CrashEvent {
 pub fn resolve_crashes_dir() -> PathBuf {
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
         if !runtime_dir.trim().is_empty() {
-            return PathBuf::from(runtime_dir)
-                .join("chinstrap")
-                .join("crashes");
+            return PathBuf::from(runtime_dir).join("chinstrap").join("crashes");
         }
     }
     PathBuf::from("/tmp/chinstrap-crashes")
@@ -149,7 +147,11 @@ pub fn parse_journal_coredump_line(line: &str) -> Result<Option<CrashEvent>> {
     let ts_component = timestamp
         .as_deref()
         .map(|s| {
-            let digits: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).take(20).collect();
+            let digits: String = s
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(20)
+                .collect();
             if digits.is_empty() {
                 current_unix_secs().to_string()
             } else {
@@ -482,9 +484,7 @@ pub async fn launch_crash_triage(
         .stderr(Stdio::null());
 
     cmd.spawn().with_context(|| {
-        format!(
-            "failed to spawn crash triage sandbox for '{crash_id}' (profile '{profile}')"
-        )
+        format!("failed to spawn crash triage sandbox for '{crash_id}' (profile '{profile}')")
     })?;
 
     info!(
@@ -513,12 +513,7 @@ pub async fn run_crash_watcher(
         }
 
         let spawn_res = Command::new("journalctl")
-            .args([
-                "--follow",
-                "--output=json",
-                "--lines=0",
-                &message_filter,
-            ])
+            .args(["--follow", "--output=json", "--lines=0", &message_filter])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
@@ -531,8 +526,7 @@ pub async fn run_crash_watcher(
                 c
             }
             Err(err) => {
-                let wait_secs =
-                    RESTART_BACKOFF_SECS[attempt.min(RESTART_BACKOFF_SECS.len() - 1)];
+                let wait_secs = RESTART_BACKOFF_SECS[attempt.min(RESTART_BACKOFF_SECS.len() - 1)];
                 attempt = attempt.saturating_add(1);
                 warn!(
                     error = %err,

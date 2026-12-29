@@ -69,10 +69,11 @@ async fn run_agent(args: AgentArgs) -> Result<()> {
         let placeholder_llm = format!("http://{}:5200/llm/v1", args.mcp_host);
         let placeholder_proxy = format!("http://{}:5201", args.mcp_host);
         let guest_mcp_url = rewrite_mcp_url_for_guest(&placeholder_mcp, &args.mcp_host)?;
-        let guest_llm_base_url =
-            Some(rewrite_mcp_url_for_guest(&placeholder_llm, &args.mcp_host)?);
-        let guest_egress_proxy_url =
-            Some(rewrite_mcp_url_for_guest(&placeholder_proxy, &args.mcp_host)?);
+        let guest_llm_base_url = Some(rewrite_mcp_url_for_guest(&placeholder_llm, &args.mcp_host)?);
+        let guest_egress_proxy_url = Some(rewrite_mcp_url_for_guest(
+            &placeholder_proxy,
+            &args.mcp_host,
+        )?);
         let env = SandboxLaunchEnv {
             instance_id,
             guest_mcp_url,
@@ -184,7 +185,8 @@ async fn run_gui(args: GuiArgs) -> Result<()> {
     let backend = resolve_gpu_backend(args.backend, Path::new(DEFAULT_NVIDIA_DEVICE));
 
     if args.dry_run {
-        let placeholder = RestrictedWaylandHandle::placeholder_for_dry_run(&runtime_dir, &instance_id);
+        let placeholder =
+            RestrictedWaylandHandle::placeholder_for_dry_run(&runtime_dir, &instance_id);
         let spec = build_gui_command(
             &args,
             backend,

@@ -106,10 +106,7 @@ impl SandboxRegistry {
             blocked_egress_count: 0,
         };
 
-        let mut inner = self
-            .inner
-            .write()
-            .expect("sandbox registry lock poisoned");
+        let mut inner = self.inner.write().expect("sandbox registry lock poisoned");
         if let Some(old_token) = inner
             .token_by_instance
             .insert(reg.instance_id, token.clone())
@@ -123,10 +120,7 @@ impl SandboxRegistry {
 
     /// Atomically revoke the token, remove the record for `instance_id`, and return it.
     pub fn take(&self, instance_id: &str) -> Option<SandboxContext> {
-        let mut inner = self
-            .inner
-            .write()
-            .expect("sandbox registry lock poisoned");
+        let mut inner = self.inner.write().expect("sandbox registry lock poisoned");
         let token = inner.token_by_instance.remove(instance_id)?;
         inner.by_token.remove(&token)
     }
@@ -140,10 +134,7 @@ impl SandboxRegistry {
 
     /// Validate a bearer token using constant-time byte comparison.
     pub fn lookup_by_token(&self, candidate: &str) -> Option<SandboxContext> {
-        let inner = self
-            .inner
-            .read()
-            .expect("sandbox registry lock poisoned");
+        let inner = self.inner.read().expect("sandbox registry lock poisoned");
         let candidate_bytes = candidate.as_bytes();
         let mut matched: Option<SandboxContext> = None;
 
@@ -159,10 +150,7 @@ impl SandboxRegistry {
 
     /// Increment the blocked egress counter for `instance_id` and return the new total.
     pub fn record_blocked_egress(&self, instance_id: &str) -> u64 {
-        let mut inner = self
-            .inner
-            .write()
-            .expect("sandbox registry lock poisoned");
+        let mut inner = self.inner.write().expect("sandbox registry lock poisoned");
         let Some(token) = inner.token_by_instance.get(instance_id).cloned() else {
             return 0;
         };
@@ -176,10 +164,7 @@ impl SandboxRegistry {
 
     /// Return all active sandboxes sorted by `instance_id`.
     pub fn list(&self) -> Vec<SandboxContext> {
-        let inner = self
-            .inner
-            .read()
-            .expect("sandbox registry lock poisoned");
+        let inner = self.inner.read().expect("sandbox registry lock poisoned");
         let mut out: Vec<SandboxContext> = inner.by_token.values().cloned().collect();
         out.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
         out
@@ -250,7 +235,10 @@ mod tests {
         assert_eq!(ctx1.kind, SandboxKind::Agent);
         assert_eq!(ctx1.workspace, Some(PathBuf::from("/ws/a")));
         assert_eq!(ctx1.image, "img:1");
-        assert_eq!(ctx1.container_name.as_deref(), Some("chinstrap-agent-inst-1"));
+        assert_eq!(
+            ctx1.container_name.as_deref(),
+            Some("chinstrap-agent-inst-1")
+        );
         assert_eq!(ctx1.pid, Some(4242));
         assert!(ctx1.started_at > 0);
 
@@ -282,7 +270,10 @@ mod tests {
             Some(PathBuf::from("/ws/a2"))
         );
         assert_eq!(reg.record_blocked_egress("inst-1"), 1);
-        assert_eq!(reg.lookup_by_token(&tok1_new).unwrap().blocked_egress_count, 1);
+        assert_eq!(
+            reg.lookup_by_token(&tok1_new).unwrap().blocked_egress_count,
+            1
+        );
 
         let taken = reg.take("inst-1").expect("inst-1 should be taken");
         assert_eq!(taken.instance_id, "inst-1");

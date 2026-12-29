@@ -22,7 +22,11 @@ impl DesktopBackend for CosmicBackend {
     }
 
     async fn set_tiling_mode(&self, mode: TilingMode) -> Result<()> {
-        info!(backend = "cosmic", ?mode, "set_tiling_mode requested (Phase 2 stub)");
+        info!(
+            backend = "cosmic",
+            ?mode,
+            "set_tiling_mode requested (Phase 2 stub)"
+        );
         Ok(())
     }
 
@@ -40,7 +44,10 @@ impl DesktopBackend for CosmicBackend {
 
     async fn reload(&self) -> Result<()> {
         // COSMIC components watch `~/.config/cosmic/` for live file updates.
-        info!(backend = "cosmic", "reload acknowledged (config watcher active)");
+        info!(
+            backend = "cosmic",
+            "reload acknowledged (config watcher active)"
+        );
         Ok(())
     }
 
