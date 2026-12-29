@@ -23,11 +23,14 @@ Linux OS built on **official Fedora 45 `bootc`** (`quay.io/fedora/fedora-bootc:4
      - Loopback HTTP/CONNECT egress proxy (`127.0.0.1:5201`, `CHINSTRAP_EGRESS_BIND`): requires `Proxy-Authorization` (`Basic` or `Bearer`), enforces named egress profiles (`dev-default`, `offline`, `permissive`), blocks RFC1918/loopback/link-local/ULA/IPv4-mapped IPv6 SSRF on resolved IPs before dialing, logs blocks, and increments `blocked_egress_count`.
 4. **Approval-Gated Config Transactions:**
    - Desktop config edits via `desktop_propose_config_diff` must pass path confinement (`~/.config/{cosmic,niri,sway}/`), staging, syntax validation (`ron`, `niri validate -c`, `sway -C -c`), host user approval (`zenity` or `chinstrap-agentd approvals`), bare Git snapshot/commit (`~/.local/share/chinstrap/config-history.git`), atomic replace, and compositor reload.
+5. **Visual & UI Design System (`DESIGN.md`):**
+   - Whenever creating or modifying any visual elements (COSMIC panel applet, Waybar styles, window border accents, approval dialogs, docs, diagrams, icons, or web/marketing assets), read and follow `DESIGN.md` for brand concept, dark/light color tokens, typography, COSMIC layout/motion alignment, and UI voice.
 
 ---
 
 ## 2. Repository Map
 
+- **`DESIGN.md`** — Visual design guidelines (brand concept, dark/light color tokens, typography, COSMIC layout/motion alignment, and UI voice) to follow for any visual elements.
 - **`Containerfile`** — Multi-stage `bootc` image definition:
   - `rust-builder`: builds all workspace binaries in release mode (`fedora:45`). **Important:** must `COPY system_files/ ./system_files/` alongside `crates/` because `egress_proxy.rs` and `profiles.rs` embed default TOMLs via `include_str!`.
   - `core`: shared immutable Fedora 45 `bootc` base, installs runtime packages (including `ramalama` and `libnotify`), binaries, `system_files/`, and globally enables `chinstrap-agentd.service` (does **not** force-enable `chinstrap-llm.service`).
