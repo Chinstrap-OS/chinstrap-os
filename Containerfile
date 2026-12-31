@@ -13,7 +13,7 @@
 #   stages pull pre-built `nvidia-open` kmods from `ghcr.io/ublue-os/akmods-nvidia-open`
 #   and `nvidia-container-toolkit`. Do NOT add `nvidia-drm.modeset=1` to kernel args.
 
-ARG NVIDIA_AKMOD_TAG=longterm-6.18-45-x86_64
+ARG NVIDIA_AKMOD_TAG=main-45
 
 # ------------------------------------------------------------------------------
 # Stage 1: Build workspace Rust binaries against Fedora 45 toolchain / glibc

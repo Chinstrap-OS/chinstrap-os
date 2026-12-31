@@ -69,9 +69,9 @@ jobs:
 
       - name: Install Cosign
         if: steps.cosign-check.outputs.configured == 'true'
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@v4
         with:
-          cosign-release: 'v3.0.2'
+          cosign-release: 'v3.1.5'
 
       - name: Sign ${{ matrix.target }} image digest with Cosign
         if: steps.cosign-check.outputs.configured == 'true'
