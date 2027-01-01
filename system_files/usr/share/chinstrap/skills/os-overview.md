@@ -74,8 +74,8 @@ Blocked requests are logged via `tracing` and counted per sandbox in
 `chinstrap-agentd status` (human and Waybar JSON) and `cosmic-applet-chinstrap`.
 
 Named agent profiles live in `~/.config/chinstrap/agents.toml` (falling back to
-`/usr/share/chinstrap/agents.default.toml`): `default`, `claude`, `opencode`,
-and `local`. Launch via `chinstrap-run agent --profile <name> --workspace <dir>`
+`/usr/share/chinstrap/agents.default.toml`): `default`, `claude`, `codex`,
+`agy`, `opencode`, and `local`. Launch via `chinstrap-run agent --profile <name> --workspace <dir>`
 (supports `--egress <profile>`, `--offline`, `--local-llm`, and `--workspace-ro`)
 or press **`Super+Shift+A`** (`/usr/bin/chinstrap-agent-launch`).
 
