@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Chinstrap Island
+Comment=Cross-compositor status and approval pill for Chinstrap OS
+Exec=/usr/bin/chinstrap-island
+Icon=security-high-symbolic
+Categories=System;Utility;
+NoDisplay=true

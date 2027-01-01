@@ -1,0 +1,15 @@
+[Unit]
+Description=Chinstrap OS Dynamic Island Layer-Shell Status & Approval Pill
+Documentation=https://github.com/Chinstrap-OS/chinstrap-os
+PartOf=graphical-session.target
+After=graphical-session.target chinstrap-agentd.service
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/chinstrap-island
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

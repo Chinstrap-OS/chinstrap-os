@@ -1,0 +1,27 @@
+[package]
+name = "chinstrap-island"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cross-compositor macOS-style Dynamic Island status and approval pill over zwlr_layer_shell_v1"
+
+[dependencies]
+ab_glyph = "0.2"
+anyhow.workspace = true
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+clap.workspace = true
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+smithay-client-toolkit = "0.20"
+tiny-skia = "0.11"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wayland-client = "0.31"
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -71,7 +71,9 @@ Host-side egress filtering is enforced by `chinstrap-agentd` using
 - `permissive`: allows public internet hosts while blocking RFC1918, loopback, link-local, ULA, and IPv4-mapped IPv6 SSRF targets.
 
 Blocked requests are logged via `tracing` and counted per sandbox in
-`chinstrap-agentd status` (human and Waybar JSON) and `cosmic-applet-chinstrap`.
+`chinstrap-agentd status` (human and Waybar JSON), `cosmic-applet-chinstrap`,
+and `chinstrap-island` (cross-compositor `zwlr_layer_shell_v1` top-center pill,
+toggled with **`Super+Shift+I`** / `pkill -USR1 chinstrap-island`).
 
 Named agent profiles live in `~/.config/chinstrap/agents.toml` (falling back to
 `/usr/share/chinstrap/agents.default.toml`): `default`, `claude`, `codex`,

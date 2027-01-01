@@ -7,4 +7,12 @@
         key: "A",
         description: Some("Launch Chinstrap Agent microVM"),
     ): Spawn("/usr/bin/chinstrap-agent-launch"),
+    (
+        modifiers: [
+            Super,
+            Shift,
+        ],
+        key: "I",
+        description: Some("Toggle Chinstrap Dynamic Island"),
+    ): Spawn("pkill -USR1 chinstrap-island"),
 }

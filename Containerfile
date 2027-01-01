@@ -62,6 +62,7 @@ RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt
 # Install Chinstrap control-plane binaries
 COPY --from=rust-builder /build/target/release/chinstrap-agentd /usr/bin/chinstrap-agentd
 COPY --from=rust-builder /build/target/release/chinstrap-init /usr/bin/chinstrap-init
+COPY --from=rust-builder /build/target/release/chinstrap-island /usr/bin/chinstrap-island
 COPY --from=rust-builder /build/target/release/chinstrap-pkg /usr/bin/chinstrap-pkg
 COPY --from=rust-builder /build/target/release/chinstrap-run /usr/bin/chinstrap-run
 
@@ -74,8 +75,8 @@ RUN chmod +x /tmp/patch-policy.sh \
     && /tmp/patch-policy.sh /etc/containers/policy.json \
     && rm -f /tmp/patch-policy.sh
 
-# Enable the user-level agent control-plane daemon globally for graphical sessions
-RUN systemctl --global enable chinstrap-agentd.service
+# Enable the user-level agent control-plane daemon and Dynamic Island pill for graphical sessions
+RUN systemctl --global enable chinstrap-agentd.service chinstrap-island.service
 
 # ------------------------------------------------------------------------------
 # Stage 3: COSMIC target (default floating/dock desktop with opt-in auto-tiling)
