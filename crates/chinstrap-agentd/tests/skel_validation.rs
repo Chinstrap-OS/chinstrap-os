@@ -167,7 +167,13 @@ async fn theme_polarity_switches_dark_to_light_and_rolls_back_cleanly() {
         .contains("/* chinstrap-theme: light */"));
     assert!(std::fs::read_to_string(cfg.join("fuzzel/fuzzel.ini"))
         .unwrap()
-        .contains("Papirus-Light"));
+        .contains("# chinstrap-theme: light"));
+    assert!(std::fs::read_to_string(cfg.join("fuzzel/fuzzel.ini"))
+        .unwrap()
+        .contains("text=11151bff"));
+    assert!(std::fs::read_to_string(cfg.join("mako/config"))
+        .unwrap()
+        .contains("# chinstrap-theme: light"));
 
     // Rollback 1 step restores original Dark polarity across every tracked directory
     tx.rollback(&backend, 1).await.unwrap();
@@ -180,5 +186,11 @@ async fn theme_polarity_switches_dark_to_light_and_rolls_back_cleanly() {
         .contains("/* chinstrap-theme: dark */"));
     assert!(std::fs::read_to_string(cfg.join("fuzzel/fuzzel.ini"))
         .unwrap()
-        .contains("Papirus-Dark"));
+        .contains("# chinstrap-theme: dark"));
+    assert!(std::fs::read_to_string(cfg.join("fuzzel/fuzzel.ini"))
+        .unwrap()
+        .contains("text=edf2f7ff"));
+    assert!(std::fs::read_to_string(cfg.join("mako/config"))
+        .unwrap()
+        .contains("# chinstrap-theme: dark"));
 }

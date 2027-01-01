@@ -20,7 +20,7 @@ ARG NVIDIA_AKMOD_TAG=main-45
 # ------------------------------------------------------------------------------
 FROM registry.fedoraproject.org/fedora:45 AS rust-builder
 
-RUN dnf -y install --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-devel \
+RUN dnf -y install --setopt=timeout=30 --setopt=minrate=100000 --setopt=retries=5 --setopt=max_parallel_downloads=10 rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-devel \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/cache/libdnf5
 
@@ -36,7 +36,7 @@ RUN cargo build --release --workspace
 # ------------------------------------------------------------------------------
 FROM quay.io/fedora/fedora-bootc:45 AS core
 
-RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=100000 --setopt=retries=5 --setopt=max_parallel_downloads=10 \
         podman \
         crun \
         crun-krun \
@@ -85,13 +85,14 @@ FROM core AS cosmic
 # Install the native libcosmic panel applet for COSMIC-based targets
 COPY --from=rust-builder /build/target/release/cosmic-applet-chinstrap /usr/bin/cosmic-applet-chinstrap
 
-RUN dnf -y install --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
+RUN dnf -y install --setopt=timeout=30 --setopt=minrate=100000 --setopt=retries=5 --setopt=max_parallel_downloads=10 \
         @cosmic-desktop-environment \
         cosmic-greeter \
+        cosmic-icon-theme \
+        adwaita-icon-theme \
         rsms-inter-fonts \
         jetbrains-mono-fonts \
         google-noto-sans-fonts \
-        papirus-icon-theme \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/cache/libdnf5
 
@@ -105,7 +106,7 @@ RUN bootc container lint
 # ------------------------------------------------------------------------------
 FROM cosmic AS cosmic-niri
 
-RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=100000 --setopt=retries=5 --setopt=max_parallel_downloads=10 \
         niri \
         xwayland-satellite \
         xdg-desktop-portal-gnome \
@@ -127,7 +128,7 @@ RUN niri validate -c /etc/skel/.config/niri/config.kdl \
 # ------------------------------------------------------------------------------
 FROM cosmic AS cosmic-sway
 
-RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=100000 --setopt=retries=5 --setopt=max_parallel_downloads=10 \
         sway \
         xdg-desktop-portal-wlr \
         xdg-desktop-portal-gtk \

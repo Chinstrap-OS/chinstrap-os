@@ -1,5 +1,6 @@
 # Chinstrap OS — Mako notification daemon configuration (DESIGN.md tokens)
 # Polarity managed by `chinstrap-agentd theme set dark|light`
+# chinstrap-theme: dark
 
 font=Inter 11
 background-color=#19202af2
@@ -12,7 +13,7 @@ margin=12
 width=360
 default-timeout=5000
 icons=1
-icon-path=/usr/share/icons/Papirus-Dark
+icon-path=/usr/share/icons/Cosmic:/usr/share/icons/Adwaita:/usr/share/icons/hicolor
 
 [urgency=low]
 border-color=#2c3646

@@ -35,8 +35,8 @@ explicit human approval.
 
 Default Chinstrap theme defaults live under `/etc/skel/.config/cosmic/` and pair
 with Niri, Sway, Waybar, Mako, and Fuzzel using `Inter` (UI), `JetBrains Mono`
-(monospace), and `Papirus-Dark` / `Papirus-Light` icons (100% official Fedora 45
-packages). Switch unified light/dark polarity with Git rollback support via:
+(monospace), and `Cosmic` / `Adwaita` icons (100% official Fedora 45 packages).
+Switch unified light/dark polarity with Git rollback support via:
 
 ```sh
 chinstrap-agentd theme status

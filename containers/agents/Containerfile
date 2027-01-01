@@ -21,8 +21,9 @@ FROM registry.fedoraproject.org/fedora:45 AS agent-base
 RUN dnf -y install \
         --setopt=install_weak_deps=False \
         --setopt=timeout=30 \
-        --setopt=minrate=10000 \
+        --setopt=minrate=100000 \
         --setopt=retries=5 \
+        --setopt=max_parallel_downloads=10 \
         bash \
         coreutils \
         git \

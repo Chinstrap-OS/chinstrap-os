@@ -70,7 +70,7 @@ pub const DARK_PALETTE: ThemePalette = ThemePalette {
     status_mint: "#4fd1c5",
     status_amber: "#f6ad55",
     status_coral: "#f56565",
-    icon_theme: "Papirus-Dark",
+    icon_theme: "Cosmic",
     wallpaper_path: "/usr/share/backgrounds/chinstrap/chinstrap-dark.svg",
 };
 
@@ -86,7 +86,7 @@ pub const LIGHT_PALETTE: ThemePalette = ThemePalette {
     status_mint: "#0f766e",
     status_amber: "#b45309",
     status_coral: "#c53030",
-    icon_theme: "Papirus-Light",
+    icon_theme: "Cosmic",
     wallpaper_path: "/usr/share/backgrounds/chinstrap/chinstrap-light.svg",
 };
 
@@ -216,12 +216,20 @@ pub fn plan_polarity_updates(
     if mako_path.is_file() {
         let current = std::fs::read_to_string(&mako_path)
             .with_context(|| format!("failed to read {}", mako_path.display()))?;
-        let active_src = if current.contains(LIGHT_PALETTE.icon_theme) {
+        let active_src = if current.contains("# chinstrap-theme: light") {
             LIGHT_PALETTE
         } else {
             DARK_PALETTE
         };
-        let updated = replace_palette_tokens(&current, active_src, dst);
+        let updated = replace_palette_tokens(&current, active_src, dst)
+            .replace(
+                "# chinstrap-theme: dark",
+                &format!("# chinstrap-theme: {}", dst.polarity.as_str()),
+            )
+            .replace(
+                "# chinstrap-theme: light",
+                &format!("# chinstrap-theme: {}", dst.polarity.as_str()),
+            );
         updates.push((mako_rel.to_string(), updated));
     }
 
@@ -231,12 +239,20 @@ pub fn plan_polarity_updates(
     if fuzzel_path.is_file() {
         let current = std::fs::read_to_string(&fuzzel_path)
             .with_context(|| format!("failed to read {}", fuzzel_path.display()))?;
-        let active_src = if current.contains(LIGHT_PALETTE.icon_theme) {
+        let active_src = if current.contains("# chinstrap-theme: light") {
             LIGHT_PALETTE
         } else {
             DARK_PALETTE
         };
-        let updated = replace_palette_tokens(&current, active_src, dst);
+        let updated = replace_palette_tokens(&current, active_src, dst)
+            .replace(
+                "# chinstrap-theme: dark",
+                &format!("# chinstrap-theme: {}", dst.polarity.as_str()),
+            )
+            .replace(
+                "# chinstrap-theme: light",
+                &format!("# chinstrap-theme: {}", dst.polarity.as_str()),
+            );
         updates.push((fuzzel_rel.to_string(), updated));
     }
 
