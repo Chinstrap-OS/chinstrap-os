@@ -20,6 +20,7 @@ sandboxed AI agent control plane.
   - `chinstrap-run`: Launcher CLI for `crun-krun` agent microVMs (`/workspace:rw`, `/usr/share/chinstrap/skills:ro`, isolated networking, no host `$HOME`/`~/.ssh`/`~/.aws`) and hardware-tiered GUI sandboxes (`muvm` + `virtio-gpu` on AMD/Intel; rootless Podman + NVIDIA CDI fallback when `/dev/nvidia0` exists).
   - `cosmic-applet-chinstrap`: Phase 2 `libcosmic` panel applet stub.
 - **Read-only agent skills**: Installed at `/usr/share/chinstrap/skills/`.
+- **Pre-wired agent container images (`containers/agents/`)**: Reproducible, non-root (`UID 1000`), Cosign-signed Fedora 45 microVM images published to GHCR: `agent-base`, `agent-claude`, `agent-codex`, `agent-agy`, and `agent-opencode`. Smoke test locally with `./scripts/smoke-test-agents.sh --require-krun`.
 
 ## Switching Variants (`bootc switch`)
 

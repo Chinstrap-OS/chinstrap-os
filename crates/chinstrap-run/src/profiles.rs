@@ -137,13 +137,27 @@ mod tests {
         assert_eq!(default.ram_mib, 4096);
 
         let claude = cfg.get("claude").unwrap();
+        assert_eq!(claude.image, "ghcr.io/chinstrap-os/agent-claude:latest");
         assert_eq!(claude.cmd, vec!["claude"]);
         assert_eq!(claude.egress_profile, "dev-default");
 
+        let codex = cfg.get("codex").unwrap();
+        assert_eq!(codex.image, "ghcr.io/chinstrap-os/agent-codex:latest");
+        assert_eq!(codex.cmd, vec!["codex"]);
+        assert_eq!(codex.egress_profile, "dev-default");
+
+        let agy = cfg.get("agy").unwrap();
+        assert_eq!(agy.image, "ghcr.io/chinstrap-os/agent-agy:latest");
+        assert_eq!(agy.cmd, vec!["agy"]);
+        assert_eq!(agy.egress_profile, "dev-default");
+
         let opencode = cfg.get("opencode").unwrap();
+        assert_eq!(opencode.image, "ghcr.io/chinstrap-os/agent-opencode:latest");
         assert_eq!(opencode.cmd, vec!["opencode"]);
+        assert_eq!(opencode.egress_profile, "dev-default");
 
         let local = cfg.get("local").unwrap();
+        assert_eq!(local.image, "ghcr.io/chinstrap-os/agent-base:latest");
         assert!(local.local_llm);
         assert_eq!(local.egress_profile, "offline");
     }

@@ -44,7 +44,7 @@ jobs:
   container-lint:
     name: Container Lint (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -87,3 +87,36 @@ jobs:
 
       - name: Validate configuration files
         run: python3 scripts/lint-configs.py
+
+  agent-images-smoke:
+    name: Agent Images Smoke (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - agent-base
+          - agent-claude
+          - agent-codex
+          - agent-agy
+          - agent-opencode
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Podman is installed
+        run: |
+          command -v podman >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y podman)
+          podman --version
+
+      - name: Build ${{ matrix.target }}
+        run: |
+          podman build \
+            --target "${{ matrix.target }}" \
+            -t "localhost/chinstrap-os/${{ matrix.target }}:smoke" \
+            containers/agents
+
+      - name: Smoke test ${{ matrix.target }}
+        run: ./scripts/smoke-test-agents.sh --auto-runtime "${{ matrix.target }}"

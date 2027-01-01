@@ -20,9 +20,9 @@ ARG NVIDIA_AKMOD_TAG=main-45
 # ------------------------------------------------------------------------------
 FROM registry.fedoraproject.org/fedora:45 AS rust-builder
 
-RUN dnf -y install rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-devel \
+RUN dnf -y install --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 rust cargo git pkgconf-pkg-config wayland-devel libxkbcommon-devel \
     && dnf clean all \
-    && rm -rf /var/cache/dnf
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
@@ -36,7 +36,7 @@ RUN cargo build --release --workspace
 # ------------------------------------------------------------------------------
 FROM quay.io/fedora/fedora-bootc:45 AS core
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
         podman \
         crun \
         crun-krun \
@@ -85,11 +85,11 @@ FROM core AS cosmic
 # Install the native libcosmic panel applet for COSMIC-based targets
 COPY --from=rust-builder /build/target/release/cosmic-applet-chinstrap /usr/bin/cosmic-applet-chinstrap
 
-RUN dnf -y install \
+RUN dnf -y install --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
         @cosmic-desktop-environment \
         cosmic-greeter \
     && dnf clean all \
-    && rm -rf /var/cache/dnf
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 
 RUN systemctl enable cosmic-greeter.service \
     && systemctl set-default graphical.target
@@ -101,7 +101,7 @@ RUN bootc container lint
 # ------------------------------------------------------------------------------
 FROM cosmic AS cosmic-niri
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
         niri \
         xwayland-satellite \
         xdg-desktop-portal-gnome \
@@ -122,7 +122,7 @@ RUN bootc container lint
 # ------------------------------------------------------------------------------
 FROM cosmic AS cosmic-sway
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
         sway \
         xdg-desktop-portal-wlr \
         xdg-desktop-portal-gtk \
