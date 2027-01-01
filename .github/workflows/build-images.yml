@@ -69,7 +69,7 @@ jobs:
 
       - name: Install Cosign
         if: steps.cosign-check.outputs.configured == 'true'
-        uses: sigstore/cosign-installer@v4
+        uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: 'v3.1.5'
 
