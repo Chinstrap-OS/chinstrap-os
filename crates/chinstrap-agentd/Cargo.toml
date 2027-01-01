@@ -16,6 +16,7 @@ clap.workspace = true
 diffy = "0.5"
 futures-util.workspace = true
 http = "1"
+kdl.workspace = true
 libc = "0.2"
 rand = "0.10"
 reqwest.workspace = true
@@ -32,6 +33,3 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid = { version = "1", features = ["v4", "serde"] }
 zbus.workspace = true
-
-[dev-dependencies]
-kdl.workspace = true

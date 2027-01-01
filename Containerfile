@@ -88,6 +88,10 @@ COPY --from=rust-builder /build/target/release/cosmic-applet-chinstrap /usr/bin/
 RUN dnf -y install --setopt=timeout=30 --setopt=minrate=10000 --setopt=retries=5 \
         @cosmic-desktop-environment \
         cosmic-greeter \
+        rsms-inter-fonts \
+        jetbrains-mono-fonts \
+        google-noto-sans-fonts \
+        papirus-icon-theme \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/cache/libdnf5
 
@@ -113,9 +117,10 @@ RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt
         swaylock \
         swayidle \
     && dnf clean all \
-    && rm -rf /var/cache/dnf
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 
-RUN bootc container lint
+RUN niri validate -c /etc/skel/.config/niri/config.kdl \
+    && bootc container lint
 
 # ------------------------------------------------------------------------------
 # Stage 4b: COSMIC + Sway target
@@ -133,7 +138,7 @@ RUN dnf -y install --setopt=install_weak_deps=False --setopt=timeout=30 --setopt
         swaylock \
         swayidle \
     && dnf clean all \
-    && rm -rf /var/cache/dnf
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 
 RUN bootc container lint
 

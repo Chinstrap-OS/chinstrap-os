@@ -2,8 +2,10 @@
 
 use crate::approval::{ApprovalDecision, ApprovalQueue, ApprovalRequest};
 use crate::backend::DesktopBackend;
+use crate::config_tx::ConfigTxManager;
 use crate::crash_watcher::launch_crash_triage;
 use crate::registry::{SandboxContext, SandboxKind, SandboxRegistration, SandboxRegistry};
+use crate::theme::{detect_polarity, ThemePolarity, ThemeSwitchResult};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::PermissionsExt;
@@ -19,6 +21,7 @@ use tracing::{error, info, warn};
 /// Shared state backing the host control socket.
 pub struct ControlState {
     pub backend: Arc<dyn DesktopBackend>,
+    pub config_tx: Option<Arc<ConfigTxManager>>,
     pub registry: SandboxRegistry,
     pub approval_queue: ApprovalQueue,
     pub mcp_url: String,
@@ -69,6 +72,10 @@ pub enum ControlRequest {
         #[serde(default)]
         reason: Option<String>,
     },
+    GetThemePolarity,
+    SetThemePolarity {
+        polarity: ThemePolarity,
+    },
 }
 
 /// Responses emitted over the host-only control Unix socket.
@@ -105,6 +112,12 @@ pub enum ControlResponse {
     ApprovalDecided {
         request_id: String,
         decided: bool,
+    },
+    ThemePolarity {
+        polarity: ThemePolarity,
+    },
+    ThemeSwitched {
+        result: ThemeSwitchResult,
     },
     Error {
         message: String,
@@ -220,6 +233,30 @@ pub async fn handle_control_request(state: &ControlState, req: ControlRequest) -
             ControlResponse::ApprovalDecided {
                 request_id,
                 decided,
+            }
+        }
+        ControlRequest::GetThemePolarity => {
+            let polarity = state
+                .config_tx
+                .as_ref()
+                .map(|tx| detect_polarity(tx.config_dir()))
+                .unwrap_or(ThemePolarity::Dark);
+            ControlResponse::ThemePolarity { polarity }
+        }
+        ControlRequest::SetThemePolarity { polarity } => {
+            let Some(tx) = state.config_tx.as_ref() else {
+                return ControlResponse::Error {
+                    message: "config transaction manager unavailable".into(),
+                };
+            };
+            match tx
+                .set_theme_polarity(state.backend.as_ref(), polarity)
+                .await
+            {
+                Ok(result) => ControlResponse::ThemeSwitched { result },
+                Err(err) => ControlResponse::Error {
+                    message: format!("set_theme_polarity failed: {err}"),
+                },
             }
         }
     }

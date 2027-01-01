@@ -1,0 +1,27 @@
+# Chinstrap OS — Mako notification daemon configuration (DESIGN.md tokens)
+# Polarity managed by `chinstrap-agentd theme set dark|light`
+
+font=Inter 11
+background-color=#19202af2
+text-color=#edf2f7
+border-color=#2c3646
+border-size=2
+border-radius=8
+padding=12
+margin=12
+width=360
+default-timeout=5000
+icons=1
+icon-path=/usr/share/icons/Papirus-Dark
+
+[urgency=low]
+border-color=#2c3646
+default-timeout=3000
+
+[urgency=high]
+border-color=#f6ad55
+default-timeout=0
+
+[app-name="Chinstrap Crash Watcher"]
+border-color=#f56565
+default-timeout=0

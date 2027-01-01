@@ -1,0 +1,14 @@
+Some((
+    [
+        "com.system76.CosmicPanelWorkspacesButton",
+        "com.system76.CosmicPanelAppButton",
+    ],
+    [
+        "org.chinstrap-os.Applet",
+        "com.system76.CosmicAppletStatusArea",
+        "com.system76.CosmicAppletAudio",
+        "com.system76.CosmicAppletNetwork",
+        "com.system76.CosmicAppletBattery",
+        "com.system76.CosmicAppletPower",
+    ],
+))

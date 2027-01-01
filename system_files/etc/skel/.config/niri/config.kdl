@@ -1,4 +1,5 @@
 // Chinstrap OS — Default Niri compositor configuration
+// Palette: DESIGN.md Chinstrap Basalt Dark (switch via: chinstrap-agentd theme set dark|light)
 // Validate edits with: niri validate -c ~/.config/niri/config.kdl
 
 input {
@@ -30,15 +31,15 @@ layout {
 
     focus-ring {
         width 2
-        active-color "#7fc8ff"
-        inactive-color "#505050"
+        active-color "#51a2da"
+        inactive-color "#2c3646"
     }
 }
 
 spawn-at-startup "waybar"
 spawn-at-startup "mako"
-spawn-at-startup "swaybg" "-c" "#1e1e2e"
-spawn-at-startup "swayidle" "-w" "timeout" "300" "swaylock -f -c 1e1e2e" "before-sleep" "swaylock -f -c 1e1e2e"
+spawn-at-startup "swaybg" "-i" "/usr/share/backgrounds/chinstrap/chinstrap-dark.svg" "-m" "fill" "-c" "#11151b"
+spawn-at-startup "swayidle" "-w" "timeout" "300" "swaylock -f -c 11151b" "before-sleep" "swaylock -f -c 11151b"
 
 hotkey-overlay {
     skip-at-startup
@@ -49,7 +50,7 @@ binds {
     Mod+Return { spawn "cosmic-term"; }
     Mod+Shift+A { spawn "/usr/bin/chinstrap-agent-launch"; }
     Mod+D { spawn "fuzzel"; }
-    Mod+L { spawn "swaylock" "-f" "-c" "1e1e2e"; }
+    Mod+L { spawn "swaylock" "-f" "-c" "11151b"; }
 
     // Window & column lifecycle
     Mod+Q { close-window; }

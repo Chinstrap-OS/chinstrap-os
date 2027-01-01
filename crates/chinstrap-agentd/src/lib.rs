@@ -10,3 +10,4 @@ pub mod llm_proxy;
 pub mod mcp;
 pub mod registry;
 pub mod status;
+pub mod theme;
