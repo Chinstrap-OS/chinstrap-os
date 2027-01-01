@@ -1,0 +1,23 @@
+# Chinstrap OS starter declarative package manifest.
+# Copy to ~/.config/chinstrap/packages.toml and apply with `chinstrap-pkg apply`.
+
+[os]
+base_image = "ghcr.io/chinstrap-os/cosmic:latest"
+
+# Desktop GUI apps (Flatpak + sandbox permission presets: strict | standard | devel)
+[[flatpaks]]
+app_id = "org.mozilla.firefox"
+remote = "flathub"
+scope = "user"
+preset = "standard"
+
+# Developer runtimes & CLIs (user-space mise shims — zero mutation of /usr)
+[mise.tools]
+node = "22"
+python = "3.13"
+
+# Mutable container or isolated microVM developer toolboxes
+[[toolboxes]]
+name = "fedora-dev"
+engine = "distrobox"
+image = "registry.fedoraproject.org/fedora-toolbox:45"

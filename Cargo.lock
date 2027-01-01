@@ -868,6 +868,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chinstrap-pkg"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "chinstrap-run"
 version = "0.1.0"
 dependencies = [
