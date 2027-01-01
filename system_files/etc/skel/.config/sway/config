@@ -28,6 +28,7 @@ client.urgent #f6ad55 #19202a #edf2f7 #f6ad55 #f6ad55
 # Desktop utilities
 exec waybar
 exec mako
+exec chinstrap-island
 exec swayidle -w \
     timeout 300 'swaylock -f -c 11151b' \
     before-sleep 'swaylock -f -c 11151b'
@@ -41,6 +42,7 @@ input type:touchpad {
 # Core bindings
 bindsym $mod+Return exec $term
 bindsym $mod+Shift+a exec /usr/bin/chinstrap-agent-launch
+bindsym $mod+Shift+i exec pkill -USR1 chinstrap-island
 bindsym $mod+d exec $menu
 bindsym $mod+q kill
 bindsym $mod+Shift+l exec swaylock -f -c 11151b

@@ -38,6 +38,7 @@ layout {
 
 spawn-at-startup "waybar"
 spawn-at-startup "mako"
+spawn-at-startup "chinstrap-island"
 spawn-at-startup "swaybg" "-i" "/usr/share/backgrounds/chinstrap/chinstrap-dark.svg" "-m" "fill" "-c" "#11151b"
 spawn-at-startup "swayidle" "-w" "timeout" "300" "swaylock -f -c 11151b" "before-sleep" "swaylock -f -c 11151b"
 
@@ -49,6 +50,7 @@ binds {
     // Core applications
     Mod+Return { spawn "cosmic-term"; }
     Mod+Shift+A { spawn "/usr/bin/chinstrap-agent-launch"; }
+    Mod+Shift+I { spawn "pkill" "-USR1" "chinstrap-island"; }
     Mod+D { spawn "fuzzel"; }
     Mod+L { spawn "swaylock" "-f" "-c" "11151b"; }
 
