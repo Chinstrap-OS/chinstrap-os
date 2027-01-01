@@ -13,6 +13,7 @@ use chinstrap_agentd::llm_proxy::DEFAULT_UPSTREAM_LLM_URL;
 use chinstrap_agentd::mcp::bind_mcp_server;
 use chinstrap_agentd::registry::SandboxRegistry;
 use chinstrap_agentd::status::{format_human_status, format_waybar_offline, format_waybar_status};
+use chinstrap_agentd::theme::{detect_polarity, ThemePolarity};
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -107,6 +108,21 @@ enum Commands {
     },
     /// Launch a read-only forensic microVM for a staged crash bundle ID.
     Triage { crash_id: String },
+    /// Inspect or switch unified light/dark desktop theme polarity with Git snapshots.
+    Theme {
+        #[command(subcommand)]
+        action: ThemeAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ThemeAction {
+    /// Print the active desktop theme polarity (`dark` or `light`).
+    Status,
+    /// Set desktop theme polarity (`dark` or `light`), snapshot in Git, and reload.
+    Set { polarity: String },
+    /// Toggle between dark and light polarity, snapshot in Git, and reload.
+    Toggle,
 }
 
 #[derive(Debug, Subcommand)]
@@ -173,6 +189,7 @@ async fn main() -> Result<()> {
         Commands::Sandboxes { action } => handle_sandboxes_cli(&control_socket, action).await,
         Commands::Status { waybar } => handle_status_cli(&control_socket, waybar).await,
         Commands::Triage { crash_id } => handle_triage_cli(&control_socket, crash_id).await,
+        Commands::Theme { action } => handle_theme_cli(action, config_dir, history_dir).await,
     }
 }
 
@@ -231,6 +248,7 @@ async fn run_daemon(
     let egress_proxy_url = format!("http://{actual_egress_addr}");
     let control_state = Arc::new(ControlState {
         backend: Arc::clone(&backend),
+        config_tx: Some(Arc::clone(&config_tx)),
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
@@ -468,6 +486,45 @@ async fn handle_triage_cli(socket_path: &Path, crash_id: String) -> Result<()> {
         }
         ControlResponse::Error { message } => bail!("{message}"),
         other => bail!("unexpected triage_crash response: {other:?}"),
+    }
+}
+
+async fn handle_theme_cli(
+    action: ThemeAction,
+    config_dir: PathBuf,
+    history_dir: PathBuf,
+) -> Result<()> {
+    match action {
+        ThemeAction::Status => {
+            println!("{}", detect_polarity(&config_dir).as_str());
+            Ok(())
+        }
+        ThemeAction::Set { polarity } => {
+            let target = ThemePolarity::parse(&polarity)?;
+            let backend = detect_backend();
+            let tx = ConfigTxManager::new(config_dir, history_dir);
+            let res = tx.set_theme_polarity(backend.as_ref(), target).await?;
+            println!(
+                "Switched desktop theme to {} ({} file(s), commit {})",
+                res.polarity.as_str(),
+                res.updated_files.len(),
+                &res.commit_sha[..res.commit_sha.len().min(12)]
+            );
+            Ok(())
+        }
+        ThemeAction::Toggle => {
+            let next = detect_polarity(&config_dir).toggled();
+            let backend = detect_backend();
+            let tx = ConfigTxManager::new(config_dir, history_dir);
+            let res = tx.set_theme_polarity(backend.as_ref(), next).await?;
+            println!(
+                "Switched desktop theme to {} ({} file(s), commit {})",
+                res.polarity.as_str(),
+                res.updated_files.len(),
+                &res.commit_sha[..res.commit_sha.len().min(12)]
+            );
+            Ok(())
+        }
     }
 }
 

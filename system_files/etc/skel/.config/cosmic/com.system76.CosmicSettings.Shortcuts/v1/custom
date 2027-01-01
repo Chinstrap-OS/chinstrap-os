@@ -1,0 +1,10 @@
+{
+    (
+        modifiers: [
+            Super,
+            Shift,
+        ],
+        key: "A",
+        description: Some("Launch Chinstrap Agent microVM"),
+    ): Spawn("/usr/bin/chinstrap-agent-launch"),
+}

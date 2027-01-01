@@ -1,54 +1,92 @@
-/* Chinstrap OS — Starter Waybar stylesheet for Niri and Sway sessions */
+/* Chinstrap OS — Waybar stylesheet (DESIGN.md tokens, dark-first with light parity) */
+/* Polarity block managed by `chinstrap-agentd theme set dark|light` */
+
+/* chinstrap-theme: dark */
+@define-color bg_basalt #11151b;
+@define-color surface_slate #19202a;
+@define-color border_strap #2c3646;
+@define-color text_ice #edf2f7;
+@define-color text_mist #98a6b8;
+@define-color accent_sky #51a2da;
+@define-color status_mint #4fd1c5;
+@define-color status_amber #f6ad55;
+@define-color status_coral #f56565;
 
 * {
-    font-family: sans-serif;
+    font-family: "Inter", "Noto Sans", sans-serif;
     font-size: 12px;
     border: none;
-    border-radius: 0;
+    box-shadow: none;
 }
 
 window#waybar {
-    background-color: #1e1e2e;
-    color: #cdd6f4;
-    border-bottom: 1px solid #313244;
+    background-color: @bg_basalt;
+    color: @text_ice;
+    border-bottom: 1px solid @border_strap;
 }
 
 #workspaces button {
-    padding: 0 8px;
-    color: #a6adc8;
+    padding: 0 10px;
+    margin: 4px 2px;
+    border-radius: 6px;
+    color: @text_mist;
     background: transparent;
+}
+
+#workspaces button:hover {
+    color: @text_ice;
+    background-color: @surface_slate;
 }
 
 #workspaces button.active,
 #workspaces button.focused {
-    color: #1e1e2e;
-    background-color: #7fc8ff;
+    color: @bg_basalt;
+    background-color: @accent_sky;
+    font-weight: 600;
 }
 
 #clock,
 #pulseaudio,
 #network,
-#tray,
-#custom-chinstrap {
+#tray {
     padding: 0 10px;
+    margin: 4px 2px;
+    border-radius: 6px;
+    color: @text_ice;
+    font-feature-settings: "tnum";
+}
+
+#custom-chinstrap {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    padding: 0 12px;
+    margin: 4px 4px;
+    border-radius: 999px;
+    border: 1px solid @border_strap;
+    background-color: @surface_slate;
+    color: @text_mist;
+    font-feature-settings: "tnum";
 }
 
 #custom-chinstrap.idle {
-    color: #a6adc8;
+    border-color: @border_strap;
+    color: @text_mist;
 }
 
 #custom-chinstrap.active {
-    color: #1e1e2e;
-    background-color: #7fc8ff;
-    font-weight: bold;
+    border-color: @status_mint;
+    color: @status_mint;
+    font-weight: 600;
 }
 
 #custom-chinstrap.attention {
-    color: #1e1e2e;
-    background-color: #fab387;
-    font-weight: bold;
+    border-color: @status_amber;
+    background-color: @status_amber;
+    color: @bg_basalt;
+    font-weight: 600;
 }
 
 #custom-chinstrap.offline {
-    color: #f38ba8;
+    border-color: @status_coral;
+    color: @status_coral;
 }

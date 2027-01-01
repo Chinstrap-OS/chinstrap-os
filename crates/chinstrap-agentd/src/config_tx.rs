@@ -4,6 +4,7 @@
 use crate::approval::{ApprovalDecision, ApprovalGate, ApprovalRequest};
 use crate::backend::DesktopBackend;
 use crate::registry::SandboxContext;
+use crate::theme::{plan_polarity_updates, ThemePolarity, ThemeSwitchResult};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -15,6 +16,11 @@ use uuid::Uuid;
 
 /// Configuration subtrees managed under `$XDG_CONFIG_HOME` / `~/.config`.
 pub const MANAGED_SUBDIRS: &[&str] = &["cosmic", "niri", "sway"];
+
+/// Extended config subtrees snapshotted into bare Git history and theme polarity switches.
+/// Path confinement for `desktop_propose_config_diff` stays strictly restricted to [`MANAGED_SUBDIRS`].
+pub const MANAGED_SNAPSHOT_SUBDIRS: &[&str] =
+    &["cosmic", "niri", "sway", "waybar", "mako", "fuzzel"];
 
 /// Typed error separating tool-level rejections from internal daemon failures.
 #[derive(Debug)]
@@ -432,6 +438,9 @@ impl ConfigTxManager {
                 "cosmic",
                 "niri",
                 "sway",
+                "waybar",
+                "mako",
+                "fuzzel",
             ])
             .await?;
         for rel in added_files.lines().map(str::trim).filter(|s| !s.is_empty()) {
@@ -441,7 +450,7 @@ impl ConfigTxManager {
             }
         }
 
-        for sub in MANAGED_SUBDIRS {
+        for sub in MANAGED_SNAPSHOT_SUBDIRS {
             let present = self
                 .run_git_history(&["ls-tree", "--name-only", &target_commit, "--", sub])
                 .await?;
@@ -474,6 +483,62 @@ impl ConfigTxManager {
         })
     }
 
+    /// Atomically switch unified desktop light/dark theme polarity across COSMIC, Niri, Sway,
+    /// Waybar, Mako, and Fuzzel with Git snapshots and compositor reload.
+    pub async fn set_theme_polarity(
+        &self,
+        backend: &dyn DesktopBackend,
+        polarity: ThemePolarity,
+    ) -> Result<ThemeSwitchResult> {
+        let updates = plan_polarity_updates(&self.config_dir, polarity)?;
+
+        let _guard = self.tx_lock.lock().await;
+        self.ensure_repo_initialized().await?;
+        self.stage_managed_subtrees().await?;
+
+        let pre_commit = if self.is_managed_tree_dirty().await? {
+            let msg = format!(
+                "chinstrap-agentd: pre-theme snapshot before {}",
+                polarity.as_str()
+            );
+            self.run_git_history(&["commit", "-m", &msg]).await?;
+            self.rev_parse_head().await?
+        } else {
+            self.rev_parse_head().await?
+        };
+
+        let mut updated_files = Vec::new();
+        for (rel, content) in updates {
+            let full_path = self.config_dir.join(&rel);
+            atomic_write_file(&full_path, content.as_bytes()).await?;
+            updated_files.push(rel);
+        }
+
+        self.stage_managed_subtrees().await?;
+        let commit_sha = if self.is_managed_tree_dirty().await? {
+            let msg = format!(
+                "chinstrap-agentd: switch desktop theme polarity to {}",
+                polarity.as_str()
+            );
+            self.run_git_history(&["commit", "-m", &msg]).await?;
+            self.rev_parse_head()
+                .await?
+                .unwrap_or_else(|| "UNKNOWN".into())
+        } else {
+            pre_commit.clone().unwrap_or_else(|| "EMPTY_REPO".into())
+        };
+
+        backend.reload().await?;
+
+        Ok(ThemeSwitchResult {
+            polarity,
+            updated_files,
+            pre_commit,
+            commit_sha,
+            reloaded: true,
+        })
+    }
+
     async fn ensure_repo_initialized(&self) -> Result<()> {
         if !self.history_git_dir.exists() {
             if let Some(parent) = self.history_git_dir.parent() {
@@ -503,7 +568,7 @@ impl ConfigTxManager {
     }
 
     async fn stage_managed_subtrees(&self) -> Result<()> {
-        for sub in MANAGED_SUBDIRS {
+        for sub in MANAGED_SNAPSHOT_SUBDIRS {
             let tracked = self
                 .run_git_history(&["ls-files", "--", sub])
                 .await
@@ -517,7 +582,17 @@ impl ConfigTxManager {
 
     async fn is_managed_tree_dirty(&self) -> Result<bool> {
         let status = self
-            .run_git_history(&["status", "--porcelain", "--", "cosmic", "niri", "sway"])
+            .run_git_history(&[
+                "status",
+                "--porcelain",
+                "--",
+                "cosmic",
+                "niri",
+                "sway",
+                "waybar",
+                "mako",
+                "fuzzel",
+            ])
             .await?;
         Ok(!status.trim().is_empty())
     }

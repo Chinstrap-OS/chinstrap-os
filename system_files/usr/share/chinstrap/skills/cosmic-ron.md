@@ -31,6 +31,19 @@ Call `desktop.propose_config_diff` via `chinstrap-agentd` with:
 The daemon validates RON syntax, snapshots `~/.config` in Git, and awaits
 explicit human approval.
 
+## Chinstrap OS Visual Identity (`DESIGN.md`)
+
+Default Chinstrap theme defaults live under `/etc/skel/.config/cosmic/` and pair
+with Niri, Sway, Waybar, Mako, and Fuzzel using `Inter` (UI), `JetBrains Mono`
+(monospace), and `Cosmic` / `Adwaita` icons (100% official Fedora 45 packages).
+Switch unified light/dark polarity with Git rollback support via:
+
+```sh
+chinstrap-agentd theme status
+chinstrap-agentd theme set light   # or: dark | toggle
+chinstrap-agentd rollback --steps 1
+```
+
 ## Agent Quick-Launch Shortcut (`Super+Shift+A`)
 
 To bind `Super+Shift+A` to `/usr/bin/chinstrap-agent-launch` in COSMIC, add the

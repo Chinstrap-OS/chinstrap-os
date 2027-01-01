@@ -1,8 +1,8 @@
-// Chinstrap OS — Starter Waybar configuration for Niri and Sway sessions
+// Chinstrap OS — Waybar configuration for Niri and Sway sessions
 {
     "layer": "top",
     "position": "top",
-    "height": 30,
+    "height": 34,
     "spacing": 6,
     "modules-left": [
         "niri/workspaces",
@@ -31,14 +31,14 @@
         "tooltip-format": "{:%Y-%m-%d %H:%M:%S}"
     },
     "pulseaudio": {
-        "format": "VOL {volume}%",
-        "format-muted": "MUTED",
+        "format": "Vol {volume}%",
+        "format-muted": "Muted",
         "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
     },
     "network": {
         "format-wifi": "{essid}",
-        "format-ethernet": "ETH",
-        "format-disconnected": "OFFLINE",
+        "format-ethernet": "Ethernet",
+        "format-disconnected": "Offline",
         "tooltip-format": "{ifname}: {ipaddr}"
     },
     "tray": {

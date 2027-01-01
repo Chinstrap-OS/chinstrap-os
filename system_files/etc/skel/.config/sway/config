@@ -1,4 +1,5 @@
 # Chinstrap OS — Default Sway compositor configuration
+# Palette: DESIGN.md Chinstrap Basalt Dark (switch via: chinstrap-agentd theme set dark|light)
 # Validate edits with: sway -C -c ~/.config/sway/config
 
 set $mod Mod4
@@ -11,20 +12,25 @@ set $down j
 set $up k
 set $right l
 
-# Appearance
-output * bg #1e1e2e solid_color
-gaps inner 6
+# Typography (Inter UI — official Fedora 45 rsms-inter-fonts)
+font pango:Inter 10
+
+# Appearance (DESIGN.md tokens)
+output * bg /usr/share/backgrounds/chinstrap/chinstrap-dark.svg fill #11151b
+gaps inner 8
 gaps outer 4
 default_border pixel 2
-client.focused #7fc8ff #1e1e2e #cdd6f4 #7fc8ff #7fc8ff
-client.unfocused #45475a #1e1e2e #a6adc8 #45475a #45475a
+client.focused #51a2da #11151b #edf2f7 #51a2da #51a2da
+client.focused_inactive #2c3646 #19202a #98a6b8 #2c3646 #2c3646
+client.unfocused #2c3646 #19202a #98a6b8 #2c3646 #2c3646
+client.urgent #f6ad55 #19202a #edf2f7 #f6ad55 #f6ad55
 
 # Desktop utilities
 exec waybar
 exec mako
 exec swayidle -w \
-    timeout 300 'swaylock -f -c 1e1e2e' \
-    before-sleep 'swaylock -f -c 1e1e2e'
+    timeout 300 'swaylock -f -c 11151b' \
+    before-sleep 'swaylock -f -c 11151b'
 
 # Input defaults
 input type:touchpad {
@@ -37,7 +43,7 @@ bindsym $mod+Return exec $term
 bindsym $mod+Shift+a exec /usr/bin/chinstrap-agent-launch
 bindsym $mod+d exec $menu
 bindsym $mod+q kill
-bindsym $mod+Shift+l exec swaylock -f -c 1e1e2e
+bindsym $mod+Shift+l exec swaylock -f -c 11151b
 bindsym $mod+Shift+c reload
 bindsym $mod+Shift+e exec swaynag -t warning -m 'Exit Sway session?' -B 'Yes, exit sway' 'swaymsg exit'
 

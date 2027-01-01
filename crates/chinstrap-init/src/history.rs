@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Config subdirectories tracked by the baseline snapshot commit.
-pub const TRACKED_CONFIG_SUBDIRS: [&str; 3] = ["cosmic", "niri", "sway"];
+pub const TRACKED_CONFIG_SUBDIRS: [&str; 6] =
+    ["cosmic", "niri", "sway", "waybar", "mako", "fuzzel"];
 
 /// Summary returned after initializing the config history bare repo.
 #[derive(Debug, Clone)]

@@ -216,6 +216,7 @@ async fn end_to_end_control_socket_rmcp_auth_diff_snapshot_rollback_and_revoke()
 
     let control_state = Arc::new(ControlState {
         backend: Arc::clone(&backend),
+        config_tx: Some(Arc::clone(&config_tx)),
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
@@ -587,6 +588,7 @@ async fn kill_sandbox_revokes_token_and_set_border_delegates() {
 
     let control_state = Arc::new(ControlState {
         backend,
+        config_tx: None,
         registry,
         approval_queue,
         mcp_url: mcp_url.clone(),
