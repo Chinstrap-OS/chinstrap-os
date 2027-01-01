@@ -54,12 +54,15 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         zenity \
         libnotify \
         ramalama \
+        flatpak \
+        distrobox \
     && dnf clean all \
-    && rm -rf /var/cache/dnf
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 
 # Install Chinstrap control-plane binaries
 COPY --from=rust-builder /build/target/release/chinstrap-agentd /usr/bin/chinstrap-agentd
 COPY --from=rust-builder /build/target/release/chinstrap-init /usr/bin/chinstrap-init
+COPY --from=rust-builder /build/target/release/chinstrap-pkg /usr/bin/chinstrap-pkg
 COPY --from=rust-builder /build/target/release/chinstrap-run /usr/bin/chinstrap-run
 
 # Copy system configuration overlays, portal rules, skel configs, and RO skills
